@@ -63,7 +63,8 @@
                                //   dots | bumpy | portrait (the picture painted on it)
                                //   (#ornament, or #glass, #peppermint, ...)
     ornamentColor: "red",      // red | gold | blue | purple | green
-    ornamentBlend: 0.68,       // portrait: the ball's colour over the picture (overlay, 0..1)
+    ornamentBlend: 0.68,       // portrait: the ball's colour over the picture (overlay, 0..1);
+                               //   others: how much the ball covers the picture at the fade point
     ornamentFadeFollow: false, // portrait: the fade follows the strongest light's highlight
                                //   (moves with the cursor light); off: the fixed point below
     ornamentFadeX: 0.18,       // portrait: the point the fade spreads out from (shares of the
@@ -111,10 +112,10 @@
   const ORNAMENT_KEYS = ["ornamentOpacity", "ornamentHang", "ornamentBlend", "ornamentFadeFollow",
                          "ornamentFadeX", "ornamentFadeY", "ornamentFadeStart", "ornamentFadeEnd"];
   const ORNAMENT_DEFAULTS = {
-    glass: {},
-    peppermint: {},
-    dots: {},
-    bumpy: {},
+    glass: { ornamentBlend: 1 },          // blend 1: solid, the fade does nothing
+    peppermint: { ornamentBlend: 1 },
+    dots: { ornamentBlend: 1 },
+    bumpy: { ornamentBlend: 1 },
     portrait: {},
   };
   const ornamentBase = Object.fromEntries(ORNAMENT_KEYS.map(k => [k, settings[k]]));
@@ -435,7 +436,7 @@
       // portrait: where the fade is centred: where the strongest light's highlight is on the
       // ball (the most reflective, so the picture shows most there), or a set point
       vec2 fadeAt = uOrnFadeAt;
-      if (uOrnFollow == 1 && uOrnStyle == 5) {
+      if (uOrnFollow == 1) {
         float best = 0.0;
         for (int i = 0; i < ${MAX_LIGHTS}; i++) {
           if (i >= uLightCount) break;
@@ -513,6 +514,12 @@
         vec3 spec = mix(vec3(0.05), metalCol, metal);
         vec3 c = shine(vec3(sp, 0.0) + n * uImg.z * 0.6, n, diff, spec, mix(40.0, 160.0, metal), refl);
         // glass: tinted, the specular adds on top even where the picture shows
+        if (uOrnStyle != 5) {
+          // the other styles: see-through round the fade point, showing the picture under
+          // it (uOrnBlend: how much the ball covers it there), solid towards the rim
+          float edgeAll = smoothstep(uOrnFade.x, max(uOrnFade.y, uOrnFade.x + 0.01), length(p - fadeAt));
+          a *= mix(uOrnBlend, 1.0, edgeAll);
+        }
         a = clamp(a * uOrnAlpha, 0.0, 1.0);
         c = c * a + refl;
         outc = vec4(c, a) * cov;
@@ -1833,8 +1840,8 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
         select("Ornament colour", settings.ornamentColor, Object.keys(ORNAMENT_COLORS), "ornamentColor") +
         range("Ornament opacity", "ornamentOpacity", 0, 1.2, 0.02) +
         range("Hanger tilt°", "ornamentHang", -90, 90, 1) +
-        `<small>Portrait ornament</small>` +
-        range("Portrait blend", "ornamentBlend", 0, 1, 0.02) +
+        `<small>Fade: portrait, the ball's colour over the picture; others, the ball over the real picture</small>` +
+        range("Blend", "ornamentBlend", 0, 1, 0.02) +
         range("Fade centre x", "ornamentFadeX", -1, 1, 0.01) +
         range("Fade centre y", "ornamentFadeY", -1, 1, 0.01) +
         range("Fade from", "ornamentFadeStart", 0, 2, 0.01) +
