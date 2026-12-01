@@ -64,6 +64,10 @@
                                //   (#ornament, or #glass, #peppermint, ...)
     ornamentColor: "red",      // red | gold | blue | purple | green
     ornamentBlend: 0.5,        // portrait: the ball's colour over the picture (overlay, 0..1)
+    ornamentFadeFollow: true,  // portrait: the fade centres on the strongest light's highlight
+                               //   (off: on the point below; Ctrl+click the ball sets it)
+    ornamentFadeX: 0,          // portrait: the point the fade spreads out from (shares of the
+    ornamentFadeY: 0,          //   ball's radius from its centre; y down)
     ornamentFadeStart: 0.4,    // portrait: where the ball's colour starts to fade in (share
     ornamentFadeEnd: 0.88,     //   of its radius) and where it is solid
     ornamentOpacity: 1.0,      // the ball's opacity (x its own: glass is clear in the middle)
@@ -287,6 +291,8 @@
                                    //   5 portrait (uTex, the avatar, painted on its front)
   uniform vec3 uOrnCol;
   uniform float uOrnAlpha;
+  uniform int uOrnFollow;          // uMode 4, portrait: 1 = the fade centres on the highlight
+  uniform vec2 uOrnFadeAt;         // uMode 4, portrait: where the fade is centred (ball radii)
   uniform vec2 uOrnFade;           // uMode 4, portrait: the ball's colour fades in from x to y
   uniform float uOrnBlend;         // uMode 4, portrait: how much the ball's colour overlays it         // uMode 4: opacity multiplier
   uniform float uOrnHang;          // uMode 4: the cap and loop's tilt (radians, > 0 = left)         // uMode 3: a fixed light from above the hat (strength)
@@ -391,6 +397,21 @@
       float px = 1.0 / uImg.z;                                // a device px in these units
       vec4 outc = vec4(0.0);
       vec3 refl;
+      // portrait: where the fade is centred: where the strongest light's highlight is on the
+      // ball (the most reflective, so the picture shows most there), or a set point
+      vec2 fadeAt = uOrnFadeAt;
+      if (uOrnFollow == 1 && uOrnStyle == 5) {
+        float best = 0.0;
+        for (int i = 0; i < ${MAX_LIGHTS}; i++) {
+          if (i >= uLightCount) break;
+          vec3 L = normalize(uLightPos[i] - vec3(uImg.xy, 0.0));
+          float spot = uLightCone[i].x < -1.0 ? 1.0
+                     : smoothstep(uLightCone[i].x, uLightCone[i].y, dot(-L, uLightDir[i]));
+          float w = spot * dot(uLightCol[i], vec3(0.3, 0.59, 0.11));
+          if (w > best) { best = w; fadeAt = normalize(L + uView).xy; }
+        }
+        if (length(fadeAt) > 0.7) fadeAt *= 0.7 / length(fadeAt);
+      }
       // ball
       float rr = length(p);
       float cov = 1.0 - smoothstep(1.0 - px, 1.0 + px, rr);
@@ -427,7 +448,7 @@
           vec2 d = length(lc) > 1e-5 ? normalize(lc) : vec2(0.0);
           vec2 luv = 0.5 + d * (th / tmax) * 0.5;
           float e = th / tmax;
-          pe = rr;                                  // the fade goes by the ball's radius on screen
+          pe = length(p - fadeAt);                  // the fade spreads out from a point
           float aaE = px * 2.0;
           paint = 1.0;
           paintCol = texture(uTex, clamp(luv, 0.0, 1.0)).rgb;
@@ -1192,6 +1213,21 @@
     else { pinned.x = e.clientX; pinned.y = e.clientY; }
   }, true);
 
+  // Ctrl+click on the portrait bauble: the ball's colour fades in around that point.
+  addEventListener("click", e => {
+    if (!e.ctrlKey || settings.ornament !== "portrait" || !ring) return;
+    const fr = ring.getBoundingClientRect(), r = fr.width * 0.7435 / 2;
+    const x = (e.clientX - fr.left - fr.width / 2) / r, y = (e.clientY - fr.top - fr.height / 2) / r;
+    if (x * x + y * y > 1.2) return;
+    e.preventDefault();
+    settings.ornamentFadeX = Math.round(x * 100) / 100;
+    settings.ornamentFadeY = Math.round(y * 100) / 100;
+    settings.ornamentFadeFollow = false;
+    syncPanel();
+    for (const k of ["ornamentFadeX", "ornamentFadeY"])
+      for (const el of document.querySelectorAll(`.lit-panel [data-set="${k}"]`)) el.value = settings[k];
+  }, true);
+
   // =====================================================================================
   // Guides: each key light's line from its source through the aim point
   // =====================================================================================
@@ -1622,6 +1658,8 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     gl.uniform1f(U.uOrnAlpha, settings.ornamentOpacity);
     gl.uniform1f(U.uOrnBlend, settings.ornamentBlend);
     gl.uniform2f(U.uOrnFade, settings.ornamentFadeStart, settings.ornamentFadeEnd);
+    gl.uniform2f(U.uOrnFadeAt, settings.ornamentFadeX, settings.ornamentFadeY);
+    gl.uniform1i(U.uOrnFollow, settings.ornamentFadeFollow ? 1 : 0);
     gl.uniform1f(U.uOrnHang, settings.ornamentHang * Math.PI / 180);
     gl.uniform4f(U.uRect, cx - r * 1.4, cy - r * 1.4, r * 2.8, r * 2.45);   // room for the hanger
     if (scissor) { gl.enable(gl.SCISSOR_TEST); gl.scissor(...scissor); }
@@ -1732,8 +1770,10 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       select("Ornament colour", settings.ornamentColor, Object.keys(ORNAMENT_COLORS), "ornamentColor") +
       range("Ornament opacity", "ornamentOpacity", 0, 1.2, 0.02) +
       range("Portrait blend", "ornamentBlend", 0, 1, 0.02) +
-      range("Fade from", "ornamentFadeStart", 0, 1, 0.01) +
-      range("Solid at", "ornamentFadeEnd", 0, 1, 0.01) +
+      range("Fade centre x", "ornamentFadeX", -1, 1, 0.01) +
+      range("Fade centre y", "ornamentFadeY", -1, 1, 0.01) +
+      range("Fade from", "ornamentFadeStart", 0, 2, 0.01) +
+      range("Solid at", "ornamentFadeEnd", 0, 2, 0.01) +
       range("Hanger tilt°", "ornamentHang", -90, 90, 1) +
       range("Camera blur", "cameraBlur", 0, 40, 1) +
       select("Camera facing", settings.cameraFacing, ["back", "front"], "cameraFacing") +
@@ -1741,7 +1781,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       `<div class="lit-toggles">${toggle("Extreme sparkle", "extreme")}${toggle("Gold edges", "goldEdges")}` +
       `${toggle("Gold buttons", "goldButtons")}${toggle("Gold title", "goldTitle")}${toggle("Gold subtitle", "goldSubtitle")}` +
       `${toggle("Profile: gold edge only", "ringEdge")}` +
-      `${toggle("Banner parallax", "parallax")}` +
+      `${toggle("Banner parallax", "parallax")}${toggle("Fade follows highlight", "ornamentFadeFollow")}` +
       `${toggle("Cursor light", "cursor")}${toggle("Phone tilt", "motion")}${toggle("Show ball", "showBall")}${toggle("Camera (experimental)", "camera")}${window.seasons ? toggle("Santa hat", "hat") : ""}${toggle("Guides", "guides")}${toggle("WASD tilt", "tilt")}</div>` +
       select("Ring runes", settings.ring.metal, MATERIALS, "ring.metal") +
       select("Ring stone", settings.ring.stone, MATERIALS, "ring.stone") +
