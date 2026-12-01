@@ -414,22 +414,21 @@
           n = normalize(n + vec3(cos(lon), 0.0, -sin(lon)) * rib * 0.22 * cos(lat));
         }
         vec3 paintCol = vec3(0.85);
-        float rim = 0.0;
+        float rim = 0.0, pe = 0.0;          // pe: portrait, 0 at the centre, 1 at the edge
         if (uOrnStyle == 5) {
-          // the picture as a round label wrapped round the ball's front: even in angle on the
-          // ball, so on screen it bulges in the middle and squeezes towards its edge
+          // the picture wrapped over the whole ball's front: even in angle on the ball, so on
+          // screen it bulges in the middle and squeezes towards the edge
           vec3 ax = vec3(0.0, 0.0, 1.0), rt = vec3(1.0, 0.0, 0.0);
-          float th = acos(clamp(dot(n, ax), -1.0, 1.0)), tmax = 1.2;    // ~69 degrees
+          float th = acos(clamp(dot(n, ax), -1.0, 1.0)), tmax = 1.5708;  // to the ball's edge
           vec2 lc = vec2(dot(n, rt), n.y);
           vec2 d = length(lc) > 1e-5 ? normalize(lc) : vec2(0.0);
           vec2 luv = 0.5 + d * (th / tmax) * 0.5;
           float e = th / tmax;
+          pe = e;
           float aaE = px * 2.0;
-          paint = 1.0 - smoothstep(1.0 - aaE, 1.0 + aaE, e);
-          rim = smoothstep(0.93 - aaE, 0.93 + aaE, e) * (1.0 - smoothstep(1.06 - aaE, 1.06 + aaE, e));
+          paint = 1.0;
           paintCol = texture(uTex, luv).rgb;
-          paint *= 1.0 - rim;
-          a = 0.97;
+          a = 1.0;
         }
         vec3 metalCol = mix(base, vec3(0.95, 0.93, 0.9), paint);
         metalCol = mix(metalCol, vec3(1.0, 0.78, 0.35), rim);   // the label's gold rim
@@ -444,6 +443,11 @@
           metalCol = mix(metalCol, ov, k);
           metal = mix(metal, 1.0, k);
           diff = mix(diff, base * 0.18, k);
+          // towards the edge the ball's own colour takes over, opaque at the rim
+          float edge = smoothstep(0.4, 0.97, pe);
+          metalCol = mix(metalCol, base, edge);
+          metal = mix(metal, 1.0, edge);
+          diff = mix(diff, base * 0.18, edge);
         }
         vec3 spec = mix(vec3(0.05), metalCol, metal);
         vec3 c = shine(vec3(sp, 0.0) + n * uImg.z * 0.6, n, diff, spec, mix(40.0, 160.0, metal), refl);
