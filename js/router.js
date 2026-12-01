@@ -49,9 +49,14 @@
   if (config.pending) {
     let snap = null;
     try { snap = localStorage.getItem("lit-last-bg"); } catch (e) {}
+    let tone = null;
+    try { tone = localStorage.getItem("lit-last-bg-tone"); } catch (e) {}
     if (snap && snap.startsWith("data:image/")) {
       const st = document.createElement("style");
-      st.textContent = `html.lit-pending .--site-bg::before, html.lit .--site-bg::before {
+      // the snapshot's colours as a gradient, painted from the first frame (no decoding)
+      if (tone && /^[rgb(),\d]+$/.test(tone)) st.textContent = `html.scene-pre .--site-bg { background: linear-gradient(${tone}) }
+`;
+      st.textContent += `html.lit-pending .--site-bg::before, html.lit .--site-bg::before {
           background: url("${snap}") 50% 0 / cover no-repeat;
           opacity: 0; transition: opacity .5s ease-out }
         html.scene-pre .--site-bg::before { opacity: 1; transition: none }

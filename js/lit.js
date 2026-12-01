@@ -1352,6 +1352,16 @@
       let url = c.toDataURL("image/webp", 0.82);
       if (!url.startsWith("data:image/webp")) url = c.toDataURL("image/jpeg", 0.85);
       localStorage.setItem("lit-last-bg", url);
+      // and its colours top to bottom (8 bands), which js/router.js paints at once as a
+      // gradient while the snapshot itself is still being decoded
+      const t = document.createElement("canvas");
+      t.width = 1; t.height = 8;
+      const tc = t.getContext("2d");
+      tc.drawImage(c, 0, 0, 1, 8);
+      const d = tc.getImageData(0, 0, 1, 8).data;
+      const bands = [];
+      for (let i = 0; i < 8; i++) bands.push(`rgb(${d[i * 4]},${d[i * 4 + 1]},${d[i * 4 + 2]})`);
+      localStorage.setItem("lit-last-bg-tone", bands.join(","));
     } catch (e) {}
   }
   addEventListener("pagehide", saveScene);
