@@ -64,10 +64,11 @@
                                //   (#ornament, or #glass, #peppermint, ...)
     ornamentColor: "red",      // red | gold | blue | purple | green
     ornamentBlend: 0.5,        // portrait: the ball's colour over the picture (overlay, 0..1)
-    ornamentFadeFollow: true,  // portrait: the fade centres on the strongest light's highlight
-                               //   (off: on the point below; Ctrl+click the ball sets it)
-    ornamentFadeX: 0,          // portrait: the point the fade spreads out from (shares of the
-    ornamentFadeY: 0,          //   ball's radius from its centre; y down)
+    ornamentFadeFollow: false, // portrait: the fade follows the strongest light's highlight
+                               //   (moves with the cursor light); off: the fixed point below
+    ornamentFadeX: -0.24,      // portrait: the point the fade spreads out from (shares of the
+    ornamentFadeY: -0.3,       //   ball's radius from its centre; y down): where the fixed
+                               //   studio light's highlight is. Ctrl+click the ball sets it
     ornamentFadeStart: 0.4,    // portrait: where the ball's colour starts to fade in (share
     ornamentFadeEnd: 0.88,     //   of its radius) and where it is solid
     ornamentOpacity: 1.0,      // the ball's opacity (x its own: glass is clear in the middle)
