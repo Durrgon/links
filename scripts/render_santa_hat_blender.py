@@ -27,6 +27,8 @@ The .blend is never saved. Outputs (all the same framing, transparent background
 import bpy, bmesh, sys, math, os, json
 from mathutils import Vector, Euler, Matrix
 
+FUR_ROUGHNESS = 0.95    # the white fur is matte (its Substance roughness map made it shiny);
+                        # the gold lettering keeps the map's roughness
 HEAD_SCALE = 1.08       # the hat's width as a share of the head's (the avatar circle's) width
 FIT = 1.12              # the head's width where the brim sits, as a share of the brim's
 
@@ -232,9 +234,14 @@ def white_mr(nodes, links):
     r = tex(nodes, white_rough, True)
     sep_m = nodes.new("ShaderNodeSeparateColor"); links.new(m.outputs["Color"], sep_m.inputs["Color"])
     sep_r = nodes.new("ShaderNodeSeparateColor"); links.new(r.outputs["Color"], sep_r.inputs["Color"])
+    # roughness: matte fur, the map's own value only on the metal (the lettering)
+    mix = nodes.new("ShaderNodeMix"); mix.data_type = "FLOAT"
+    links.new(sep_m.outputs[0], mix.inputs["Factor"])
+    mix.inputs["A"].default_value = FUR_ROUGHNESS
+    links.new(sep_r.outputs[0], mix.inputs["B"])
     comb = nodes.new("ShaderNodeCombineColor")
     links.new(sep_m.outputs[0], comb.inputs[0])
-    links.new(sep_r.outputs[0], comb.inputs[1])
+    links.new(mix.outputs["Result"], comb.inputs[1])
     return comb.outputs["Color"]
 
 
@@ -269,6 +276,16 @@ render("hat_normal.png")
 # ---------- plain lit render for the static page
 scene.view_settings.view_transform = "Standard"
 assign(bpy.data.materials["red"], bpy.data.materials["white"])
+# the same matte fur in the lit render (in memory only: the file isn't saved)
+wnt = bpy.data.materials["white"].node_tree
+bsdf = wnt.nodes["Principled BSDF"]
+rough_link = next(l for l in wnt.links if l.to_socket == bsdf.inputs["Roughness"])
+metal_link = next(l for l in wnt.links if l.to_socket == bsdf.inputs["Metallic"])
+mix = wnt.nodes.new("ShaderNodeMix"); mix.data_type = "FLOAT"
+wnt.links.new(metal_link.from_socket, mix.inputs["Factor"])
+mix.inputs["A"].default_value = FUR_ROUGHNESS
+wnt.links.new(rough_link.from_socket, mix.inputs["B"])
+wnt.links.new(mix.outputs["Result"], bsdf.inputs["Roughness"])
 for name, energy, rot in [("key", 3.2, (50, -20, -35)), ("fill", 0.9, (60, 30, 140))]:
     o = bpy.data.objects.new(name, bpy.data.lights.new(name, "SUN"))
     o.data.energy = energy
