@@ -9,14 +9,21 @@ Run from the repo root:
   "G:/SteamLibrary/steamapps/common/Blender/blender.exe" -b "D:/BlenderStuff/HouseScene/House-scene.blend" \
       --python scripts/render_santa_hat_blender.py -- <out_dir> 900
   python scripts/make_santa_hat.py <out_dir>
+The hat sits on an invisible "head": a holdout sphere where the avatar's circle is, so what
+lies behind the head (the back of the brim, the inside of the hat) is cut away and the hat
+looks like it rests on the picture rather than over it. HEAD_SCALE sets the circle's size
+against the hat; hat_head.json gives where it is in the image, for js/seasons.js.
 The .blend is never saved. Outputs (all the same framing, transparent background):
   hat_albedo.png  colour (the stock red; the white band's own texture with the gold name)
   hat_normal.png  surface direction in the camera's frame (RGB = XYZ * 0.5 + 0.5)
   hat_metal.png   R: metallic (the gold lettering), G: roughness
   hat_beauty.png  lit render, for the static page
+  hat_head.json   the head circle in the image: centre and radius, in pixels
 """
-import bpy, sys, math, os
-from mathutils import Vector, Euler
+import bpy, bmesh, sys, math, os, json
+from mathutils import Vector, Euler, Matrix
+
+HEAD_SCALE = 0.92       # the hat's width as a share of the head's (the avatar circle's) width
 
 args = sys.argv[sys.argv.index("--") + 1:]
 out = args[0]
@@ -58,6 +65,59 @@ scene.render.image_settings.file_format = "PNG"
 scene.render.image_settings.color_mode = "RGBA"
 scene.render.image_settings.color_depth = "8"
 print("ASPECT", round(w / h, 4))
+
+# ---------- the head: a holdout sphere the brim rests on
+# the white band's lowest ring, with the hat upright (before the on-screen tilt)
+upright = Euler((math.radians(90), 0, 0)).to_matrix()
+white_index = [i for i, m in enumerate(hat.data.materials) if m.name == "white"][0]
+white = [p for p in hat.data.polygons if p.material_index == white_index]
+# the white parts are the band and the pompom: keep the biggest connected piece (the band)
+parent = {}
+def find(v):
+    while parent.setdefault(v, v) != v:
+        parent[v] = parent[parent[v]]
+        v = parent[v]
+    return v
+for p in white:
+    vs = list(p.vertices)
+    for v in vs[1:]:
+        parent[find(v)] = find(vs[0])
+pieces = {}
+for v in {v for p in white for v in p.vertices}:
+    pieces.setdefault(find(v), set()).add(v)
+band = max(pieces.values(), key=len)
+print("WHITE PIECES", sorted(len(x) for x in pieces.values())[-4:])
+pts_band = [upright @ hat.data.vertices[i].co for i in band]
+z_lo = min(p.z for p in pts_band)
+z_hi = max(p.z for p in pts_band)
+rim = [p for p in pts_band if p.z < z_lo + (z_hi - z_lo) * 0.15]
+cx = sum(p.x for p in rim) / len(rim)
+cy = sum(p.y for p in rim) / len(rim)
+rim_r = sum(math.hypot(p.x - cx, p.y - cy) for p in rim) / len(rim)
+R = w / HEAD_SCALE / 2                               # the head's radius
+rest = rim_r * 0.8                                   # the brim's inside, where it meets the head
+d = math.sqrt(max(R * R - rest * rest, 0.0))         # head centre below the brim's bottom
+head_local = Vector((cx, cy, z_lo + (z_hi - z_lo) * 0.25 - d))
+head_c = Euler((0, math.radians(-14), 0)).to_matrix() @ head_local   # the same on-screen tilt
+
+bm = bmesh.new()
+bmesh.ops.create_uvsphere(bm, u_segments=64, v_segments=32, radius=1.0)
+me = bpy.data.meshes.new("head")
+bm.to_mesh(me)
+bm.free()
+head = bpy.data.objects.new("head", me)
+scene.collection.objects.link(head)
+head.matrix_world = Matrix.Translation(head_c) @ Matrix.Scale(R, 4)
+head.is_holdout = True
+
+# where it lands in the image (x right, y down, pixels)
+os_ = cam_data.ortho_scale
+hx = (head_c.x - cam.location.x) / os_ * size + size / 2
+hy = size / 2 - (head_c.z - cam.location.z) / os_ * size
+hr = R / os_ * size
+with open(os.path.join(out, "hat_head.json"), "w") as f:
+    json.dump({"cx": hx, "cy": hy, "r": hr, "size": size}, f)
+print("HEAD", round(hx, 1), round(hy, 1), round(hr, 1))
 
 
 def image_of(mat, socket):

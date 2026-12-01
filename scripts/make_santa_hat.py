@@ -7,10 +7,12 @@ see its docstring). This crops them to the hat, scales them down and writes:
                                     z), B: metallic (the gold lettering), A: roughness
   images/santa-hat.webp             the plain lit render, for the static page (and until
                                     the live lighting has started)
-js/lit.js lights the first two live; js/seasons.js places the hat.
+js/lit.js lights the first two live; js/seasons.js places the hat, lining up the head circle
+the renders were cut by (hat_head.json) with the avatar's circle: this prints its numbers.
 
 Usage: python scripts/make_santa_hat.py <render_dir> [width]
 """
+import json
 import sys
 from pathlib import Path
 
@@ -55,5 +57,10 @@ albedo.save(out / "santa-hat-color.png", optimize=True)
 shading.save(out / "santa-hat-shading.png", optimize=True)
 beauty.save(ROOT / "images" / "santa-hat.webp", quality=90, method=6)
 print("size", size, "aspect", round(size[0] / size[1], 4))
+head = json.load(open(src / "hat_head.json"))
+k = size[0] / (box[2] - box[0])
+hx, hy, hr = (head["cx"] - box[0]) * k, (head["cy"] - box[1]) * k, head["r"] * k
+print(f"js/seasons.js HAT_HEAD = {{ x: {hx / size[0]:.4f}, y: {hy / size[1]:.4f}, r: {hr / size[0]:.4f} }}"
+      "   // the head circle: centre (share of width, height) and radius (share of width)")
 for p in (out / "santa-hat-color.png", out / "santa-hat-shading.png", ROOT / "images" / "santa-hat.webp"):
     print(p.relative_to(ROOT), p.stat().st_size // 1024, "KB")

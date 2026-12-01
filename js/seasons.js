@@ -35,13 +35,21 @@
   hat.style.cssText = "position:fixed;left:0;top:0;pointer-events:none;z-index:12;display:none;" +
     "filter:saturate(.8) drop-shadow(0 2px 2px rgba(0,0,0,.45));transform-origin:0 0";
   let frameEl = null, hatKey = "";
+  // where the head the hat was rendered on is in its image (scripts/make_santa_hat.py prints
+  // these): centre as a share of the image's width and height, radius as a share of its
+  // width. The hat is placed so that circle is the avatar's circle.
+  const HAT_HEAD = { x: 0.7533, y: 1.0757, r: 0.7072 };
+  const HAT_ASPECT = 440 / 496;
   function placeHat() {
     const on = state.hat && frameEl && !document.documentElement.classList.contains("loading");
     hat.style.display = on ? "block" : "none";
     if (!on) return;
+    // the avatar's circle, from its frame (css/main.css: 74.35% of the frame, centred), so
+    // the hat doesn't follow the picture when js/easter-egg.js shakes it
     const r = frameEl.getBoundingClientRect();
-    // sits on the top left of the picture's circle (its tilt is in the render); 440 x 501
-    const w = r.width * 0.8, x = r.left - r.width * 0.05, y = r.top - r.width * 0.16;
+    const radius = r.width * 0.7435 / 2, cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const w = radius / HAT_HEAD.r, h = w / HAT_ASPECT;
+    const x = cx - HAT_HEAD.x * w, y = cy - HAT_HEAD.y * h;
     const key = `${w.toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)}`;
     if (key === hatKey) return;
     hatKey = key;
