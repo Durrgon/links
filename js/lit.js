@@ -414,11 +414,10 @@
         vec3 paintCol = vec3(0.85);
         float rim = 0.0;
         if (uOrnStyle == 5) {
-          // the picture as a round label wrapped on the ball's front, centred on a direction
-          // that sways a little, so it reads as painted on a curved surface
-          float yaw = 0.2 * sin(uTime * 0.0009);
-          vec3 ax = vec3(sin(yaw), 0.0, cos(yaw)), rt = vec3(cos(yaw), 0.0, -sin(yaw));
-          float th = acos(clamp(dot(n, ax), -1.0, 1.0)), tmax = 0.95;   // ~54 degrees
+          // the picture as a round label wrapped round the ball's front: even in angle on the
+          // ball, so on screen it bulges in the middle and squeezes towards its edge
+          vec3 ax = vec3(0.0, 0.0, 1.0), rt = vec3(1.0, 0.0, 0.0);
+          float th = acos(clamp(dot(n, ax), -1.0, 1.0)), tmax = 1.2;    // ~69 degrees
           vec2 lc = vec2(dot(n, rt), n.y);
           vec2 d = length(lc) > 1e-5 ? normalize(lc) : vec2(0.0);
           vec2 luv = 0.5 + d * (th / tmax) * 0.5;
