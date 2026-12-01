@@ -38,8 +38,8 @@
   // where the head the hat was rendered on is in its image (scripts/make_santa_hat.py prints
   // these): centre as a share of the image's width and height, radius as a share of its
   // width. The hat is placed so that circle is the avatar's circle.
-  const HAT_HEAD = { x: 0.7533, y: 1.0757, r: 0.7072 };
-  const HAT_ASPECT = 440 / 496;
+  const HAT_HEAD = { x: 0.7119, y: 0.9241, r: 0.6044 };
+  const HAT_ASPECT = 440 / 499;
   function placeHat() {
     const on = state.hat && frameEl && !document.documentElement.classList.contains("loading");
     hat.style.display = on ? "block" : "none";
