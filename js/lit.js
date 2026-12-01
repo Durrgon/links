@@ -350,6 +350,7 @@
     // An object rendered in Blender (the Santa hat): its colour (uTex, slightly
     // desaturated), and from uTex2 the direction its surface faces, its metal (the gold
     // lettering) and roughness, lit by the same lights as the frame.
+    float fur = 0.0;                     // the hat's white fur (matte, roughness ~1)
     if (uMode == 3) {
       vec4 sh = texture(uTex2, uv, bias);
       vec2 nxy = sh.rg * 2.0 - 1.0;
@@ -360,6 +361,7 @@
       diffCol = alb * (1.0 - metal) * 0.68;
       // roughness ~1 (the fur) reflects nothing; the felt a little; the gold its colour
       specCol = mix(vec3(0.03) * (1.0 - smoothstep(0.95, 0.99, sh.a)), alb * 1.15, metal);
+      fur = smoothstep(0.95, 0.99, sh.a) * (1.0 - metal);
       h0 = 0.0;
     }
     float shin = mix(6.0, 90.0, 1.0 - rough);
@@ -382,6 +384,7 @@
     // Fill light, plus a stand-in for the sky the metal reflects (Blender used an HDRI):
     // bright where the surface faces the viewer, a little darker on the bevels.
     vec3 col = uAmbient * diffCol + uEnv * specCol * mix(0.45, 1.0, pow(n.z, 4.0));
+    vec3 evenLit = uAmbient * diffCol;   // the same light, as if it fell evenly (for the fur)
     for (int i = 0; i < ${MAX_LIGHTS}; i++) {
       if (i >= uLightCount) break;
       vec3 L = uLightPos[i] - pos;
@@ -395,6 +398,7 @@
       vec3 h = normalize(L + v);
       float spec = pow(max(dot(n, h), 0.0), shin) * (shin + 8.0) / 40.0;
       col += spot * uLightCol[i] * (diffCol * wrap + specCol * spec * ndl);
+      evenLit += spot * uLightCol[i] * diffCol * 0.72;
       // Glints: a few tiny facets on the metal, each tilted a little at random, flash when a
       // light lines up with them, so they come and go as the lights drift.
       if (glintCell > 0.0) {
@@ -404,6 +408,8 @@
       }
     }
     col += mix(runeStone, uMetal, uRuneMet) * max(0.0, uDecal - 1.0) * (0.6 + 0.4 * n.z);   // decal glow
+    // the fur takes the scene's light but barely its direction: a quarter of the shading
+    col = mix(col, evenLit, fur * 0.75);
     col = col / (1.0 + col * 0.45);      // soft tone curve so highlights don't clip hard
     outColor = vec4(col * m.a, m.a);
   }`;
@@ -867,18 +873,28 @@
     const keys = [spots[0]];
     for (const s of spots) if (Math.hypot(s.u - keys[0].u, (s.v - keys[0].v) * 0.56) > 0.33) { keys.push(s); break; }
     keys.forEach((k, i) => { if (target.keys[i]) Object.assign(target.keys[i], { u: k.u, v: k.v, col: k.col }); });
+    sampled = true;
   }
 
   function ease(cur, tgt, a) { for (let k = 0; k < cur.length; k++) cur[k] += (tgt[k] - cur[k]) * a; }
-  function easeScene() {
-    scene.cells.forEach((c, i) => ease(c, target.cells[i], 0.08));
+  // Eased towards the sampled video over ~6 s (~12 s for where the key lights are): the
+  // background is a 4 s loop of a still scene, and following it closely made the light jump
+  // every time the clip started over. The camera follows quickly (the room can change).
+  let lastEase = 0, sampled = false, settled = false;
+  function easeScene(time) {
+    const dt = Math.min(0.25, Math.max(0, (time - (lastEase || time)) / 1000));
+    lastEase = time;
+    const slow = cam.stream ? 0.2 : 6;                 // seconds
+    let a = 1 - Math.exp(-dt / slow), b = 1 - Math.exp(-dt / (slow * 2));
+    if (sampled && !settled) { a = b = 1; settled = true; }   // the first sample: straight there
+    scene.cells.forEach((c, i) => ease(c, target.cells[i], a));
     scene.keys.forEach((k, i) => {
       const t = target.keys[i];
-      k.u += (t.u - k.u) * 0.04; k.v += (t.v - k.v) * 0.04;
-      ease(k.col, t.col, 0.08);
+      k.u += (t.u - k.u) * b; k.v += (t.v - k.v) * b;
+      ease(k.col, t.col, a);
     });
-    ease(scene.ambient, target.ambient, 0.08);
-    ease(scene.env, target.env, 0.08);
+    ease(scene.ambient, target.ambient, a);
+    ease(scene.env, target.env, a);
   }
 
   function aimPoint() {
@@ -914,7 +930,7 @@
     keySources.length = 0;
     if (settings.light === "video") {
       sampleScene(time);
-      easeScene();
+      easeScene(time);
       const g = weights.golden, nt = weights.night, dy = Math.max(0, 1 - g - nt);
       const mixCol = (c, k) => c * c * (dy + g * GOLD_TINT[k] * 0.85 + nt * NIGHT_TINT[k] * 0.35);
       const fillK = settings.strength * 1.6 / (GRID_X * GRID_Y);
