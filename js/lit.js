@@ -59,7 +59,7 @@
     guides: false,
     showBall: false,           // debug: show where the phone-tilt ball is and what it lights
     ballRadius: 300,           // phone tilt: radius of the ball's pool of light, CSS px
-    hatLight: 0.8,             // Santa hat: a fixed light above it, so it never sits dark
+    hatLight: 1.55,            // Santa hat: a fixed light above it, so it never sits dark
     ballRange: 25,             // phone tilt: degrees of tilt that take the ball to an edge
     goldButtons: true,         // a gold edge line around each link button
     ringEdge: true,            // the profile: no stone ring, a gold line along the header's
