@@ -1647,7 +1647,8 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     document.documentElement.classList.toggle("lit-ornament", style > 0);
     if (style <= 0 || !ring) return false;
     const fr = ring.getBoundingClientRect();
-    const cx = (fr.left + fr.width / 2) * dpr, cy = (fr.top + fr.height / 2) * dpr;
+    const sh = window.avatarShake || { x: 0, y: 0 };       // js/easter-egg.js: it shakes too
+    const cx = (fr.left + fr.width / 2 + sh.x) * dpr, cy = (fr.top + fr.height / 2 + sh.y) * dpr;
     const r = fr.width * 0.7435 / 2 * dpr;                  // the avatar's circle (as js/seasons.js)
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texAvatar);

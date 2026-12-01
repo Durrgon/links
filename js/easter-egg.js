@@ -17,6 +17,7 @@
     function shake(time) {
       if (!on) {
         Object.assign(pic.style, { transform: "", clipPath: "", filter: "", borderRadius: "" });
+        window.avatarShake = null;
         return;
       }
       if (time - last > 28) {                   // a new jolt every couple of frames
@@ -25,6 +26,7 @@
         const reach = REACH * Math.min(w, h) / 2;
         const a = Math.random() * Math.PI * 2, d = reach * (0.35 + 0.65 * Math.random());
         const dx = Math.cos(a) * d, dy = Math.sin(a) * d;
+        window.avatarShake = { x: dx, y: dy };   // js/lit.js shakes the Christmas bauble with it
         // the circle that stays put on screen, in the picture's own (moved, scaled) space
         const r = Math.min(w, h) / 2 / SCALE;
         const cx = w / 2 - dx / SCALE, cy = h / 2 - dy / SCALE;
