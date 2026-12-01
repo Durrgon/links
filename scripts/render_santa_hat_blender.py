@@ -1,22 +1,22 @@
-"""Render the Santa hat from the house scene as lighting maps for the links site (js/lit.js
-lights it live) plus a plain lit render for the static page; then pack them with
-scripts/make_santa_hat.py.
+"""Render the posed Santa hat as lighting maps for the links site (js/lit.js lights it live)
+plus a plain lit render for the static page; then pack them with scripts/make_santa_hat.py.
 
-The hat is the "santa_hat(BLENDER)" object in D:/BlenderStuff/HouseScene/House-scene.blend: a
-stock model (its red uses the stock color.jpg) with a custom white band from Substance
-Painter (gold "Nattfödd" lettering; Documents/Adobe/Adobe Substance 3D Painter/export/white_*).
+The hat comes from D:/BlenderStuff/SantaHatRig/santa-hat-rig.blend, made by
+scripts/rig_santa_hat_blender.py from the house scene: a stock model (its red uses the stock
+color.jpg) with a custom white band from Substance Painter (gold "Nattfödd" lettering;
+Documents/Adobe/Adobe Substance 3D Painter/export/white_*), upright, with a bone chain down
+the tail (pose it there; this renders the hat as posed).
 Run from the repo root:
-  "G:/SteamLibrary/steamapps/common/Blender/blender.exe" -b "D:/BlenderStuff/HouseScene/House-scene.blend" \
+  "G:/SteamLibrary/steamapps/common/Blender/blender.exe" -b "D:/BlenderStuff/SantaHatRig/santa-hat-rig.blend" \
       --python scripts/render_santa_hat_blender.py -- <out_dir> 900
   python scripts/make_santa_hat.py <out_dir>
 The hat sits on an invisible "head": a holdout sphere where the avatar's circle is, so what
-lies behind the head (the back of the brim, the inside of the hat) is cut away and the hat
-looks like it rests on the picture rather than over it. The hat has no rig, so this fits it
-by moving vertices: whatever pokes into the head is pushed out to its surface (smoothly, so
-the brim widens to fit), and the pompom and the end of the tail are moved back in depth,
-behind the head (the front view doesn't change, the head just hides them where they
-overlap). HEAD_SCALE sets the circle's size against the hat; FIT how much the brim has to
-stretch; hat_head.json gives where the circle is in the image, for js/seasons.js.
+lies behind the head (the back of the brim, the inside of the hat, the pompom where the
+pose swings it back) is cut away and the hat looks like it rests on the picture rather than
+over it. Whatever of the hat's body pokes into the head is pushed out to its surface
+(smoothly, so the brim widens to fit); the tail is left as posed. HEAD_SCALE sets the
+circle's size against the hat; FIT how much the brim has to stretch; hat_head.json gives
+where the circle is in the image, for js/seasons.js.
 The .blend is never saved. Outputs (all the same framing, transparent background):
   hat_albedo.png  colour (the stock red; the white band's own texture with the gold name)
   hat_normal.png  surface direction in the camera's frame (RGB = XYZ * 0.5 + 0.5)
@@ -34,16 +34,16 @@ args = sys.argv[sys.argv.index("--") + 1:]
 out = args[0]
 size = int(args[1]) if len(args) > 1 else 512
 os.makedirs(out, exist_ok=True)
-src = bpy.data.objects["santa_hat(BLENDER)"]
+src = bpy.data.objects["SantaHat"]
+# the hat as posed, as a plain mesh
+posed = bpy.data.meshes.new_from_object(src.evaluated_get(bpy.context.evaluated_depsgraph_get()))
 
 scene = bpy.data.scenes.new("HatOnly")
-hat = src.copy()
-hat.data = src.data.copy()
+hat = bpy.data.objects.new("hat", posed)
 scene.collection.objects.link(hat)
-hat.location = (0, 0, 0)
-hat.scale = (1, 1, 1)
-# front view (lettering to the camera), tipped 14 degrees anticlockwise on screen
-tilt = Euler((0, math.radians(-14), 0)).to_matrix() @ Euler((math.radians(90), 0, 0)).to_matrix()
+# the rig file's hat is upright with the lettering to the front: tip it 14 degrees
+# anticlockwise on screen
+tilt = Euler((0, math.radians(-14), 0)).to_matrix()
 hat.rotation_euler = tilt.to_euler()
 hat.matrix_world = tilt.to_4x4()          # set directly: this scene isn't evaluated yet
 
@@ -73,7 +73,7 @@ print("ASPECT", round(w / h, 4))
 
 # ---------- the head: a holdout sphere the brim rests on
 # the white band's lowest ring, with the hat upright (before the on-screen tilt)
-upright = Euler((math.radians(90), 0, 0)).to_matrix()
+upright = Matrix.Identity(3)             # the rig file's hat is upright already
 white_index = [i for i, m in enumerate(hat.data.materials) if m.name == "white"][0]
 white = [p for p in hat.data.polygons if p.material_index == white_index]
 # the white parts are the band and the pompom: keep the biggest connected piece (the band)
@@ -118,9 +118,9 @@ soft = R * 0.05
 inv = upright.inverted()
 for v in hat.data.vertices:
     p = upright @ v.co
-    # the pompom and the tail's end: 1 there, fading to 0 up the tail
+    # the pompom and the tail's end (1, fading to 0 up the tail) stay as posed
     t = ((p - pom_c).length - pom_r * 1.2) / reach
-    behind = 1.0 if t <= 0 else max(0.0, 1.0 - t) ** 2 * (3 - 2 * max(0.0, 1.0 - t)) if t < 1 else 0.0
+    tail = 1.0 if t <= 0 else max(0.0, 1.0 - t) ** 2 * (3 - 2 * max(0.0, 1.0 - t)) if t < 1 else 0.0
     # out of the head: a soft minimum distance from its centre (softplus), so the brim
     # stretches round it without a crease
     off = p - head_local
@@ -128,8 +128,7 @@ for v in hat.data.vertices:
     target = R * 1.004
     want = target + soft * math.log1p(math.exp((dist - target) / soft)) if dist < target + 8 * soft else dist
     if dist > 1e-9 and want > dist:
-        p = head_local + off * (dist + (want - dist) * (1.0 - behind)) / dist
-    p.y += behind * 2.2 * R                          # behind the head
+        p = head_local + off * (dist + (want - dist) * (1.0 - tail)) / dist
     v.co = inv @ p
 hat.data.update()
 
@@ -137,7 +136,7 @@ hat.data.update()
 pts = [tilt @ v.co for v in hat.data.vertices]
 lo = Vector([min(p[i] for p in pts) for i in range(3)])
 hi = Vector([max(p[i] for p in pts) for i in range(3)])
-cam.location = ((lo.x + hi.x) / 2, lo.y - 5 - 2.2 * R, (lo.z + hi.z) / 2)
+cam.location = ((lo.x + hi.x) / 2, lo.y - 5, (lo.z + hi.z) / 2)
 cam_data.ortho_scale = max(hi.x - lo.x, hi.z - lo.z) * 1.04
 cam_data.clip_end = 50
 
