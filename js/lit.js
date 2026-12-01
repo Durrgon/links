@@ -59,6 +59,7 @@
     guides: false,
     showBall: false,           // debug: show where the phone-tilt ball is and what it lights
     ballRadius: 300,           // phone tilt: radius of the ball's pool of light, CSS px
+    hatLight: 0.8,             // Santa hat: a fixed light above it, so it never sits dark
     ballRange: 25,             // phone tilt: degrees of tilt that take the ball to an edge
     goldButtons: true,         // a gold edge line around each link button
     ringEdge: true,            // the profile: no stone ring, a gold line along the header's
@@ -255,6 +256,7 @@
   uniform sampler2D uTex;
   uniform sampler2D uTex2;         // uMode 3: R, G: surface direction x, y; B: metallic; A: roughness
   uniform vec4 uImg;               // uMode 3: where the image is (device px; the quad can be bigger)
+  uniform float uHatLight;         // uMode 3: a fixed light from above the hat (strength)
   uniform vec4 uBend;              // uMode 3, the tail: pivot (x, y, device px from the image's
                                    // corner), turn (radians, > 0 away from the circle), reach
                                    // (px from the pivot at which the turn is full); w 0 = none
@@ -431,6 +433,15 @@
       }
     }
     col += mix(runeStone, uMetal, uRuneMet) * max(0.0, uDecal - 1.0) * (0.6 + 0.4 * n.z);   // decal glow
+    if (uMode == 3) {
+      // a fixed, warm-white spotlight above the hat, a little in front: it always reads lit,
+      // like the card around it, whatever the scene's lights are doing
+      vec3 Lh = normalize(vec3(-0.15, -0.6, 0.8));          // page y is down: from above
+      float wrapH = max((dot(n, Lh) + 0.45) / 1.45, 0.0);
+      vec3 hl = vec3(1.0, 0.96, 0.9) * uHatLight;
+      col += hl * diffCol * wrapH;
+      evenLit += hl * diffCol * 0.75;
+    }
     // the fur takes the scene's light but barely its direction: a quarter of the shading
     col = mix(col, evenLit, fur * 0.75);
     col = col / (1.0 + col * 0.45);      // soft tone curve so highlights don't clip hard
@@ -1426,6 +1437,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     gl.uniform1i(U.uTex2, 1);
     gl.uniform1i(U.uMode, 3);
     gl.uniform4fv(U.uImg, box);
+    gl.uniform1f(U.uHatLight, settings.hatLight);
     if (scissor) { gl.enable(gl.SCISSOR_TEST); gl.scissor(...scissor); }
     const layer = (color, shading, rect, bend) => {
       gl.activeTexture(gl.TEXTURE1);
@@ -1509,6 +1521,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       range("Sparkle", "sparkle", 0, 10, 0.05) +
       range("Ball radius", "ballRadius", 40, 1500, 10) +
       range("Tilt range°", "ballRange", 5, 60, 1) +
+      range("Hat light", "hatLight", 0, 2.5, 0.05) +
       range("Camera blur", "cameraBlur", 0, 40, 1) +
       select("Camera facing", settings.cameraFacing, ["back", "front"], "cameraFacing") +
       (window.seasons ? select("Season", window.seasons.state.season, ["none", "winter", "fall"], "season") : "") +
