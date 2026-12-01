@@ -1748,49 +1748,76 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       return `<label for="${id}">${label}</label><input type="number" ${attrs} aria-label="${label}">` +
              `<input id="${id}" type="range" ${attrs}>`;
     };
+    // sections, each folding away; which are open is remembered (this browser only)
+    let open = { lighting: true };
+    try { open = JSON.parse(localStorage.getItem("lit-panel-open")) || open; } catch (e) {}
+    const section = (key, title, body) =>
+      `<details class="lit-sec" data-sec="${key}"${open[key] ? " open" : ""}><summary>${title}</summary>` +
+      `<div class="lit-grid">${body}</div></details>`;
+    const toggles = (...t) => `<div class="lit-toggles">${t.join("")}</div>`;
     p.innerHTML =
       `<div class="lit-head"><strong>Live lighting</strong>` +
       `<button type="button" class="lit-close" data-close aria-label="Close the panel">×</button></div>` +
-      select("Light", settings.light, ["video", "pointer", "orbit"], "light") +
-      select("Scene", settings.scene, ["auto", "day", "sunset", "night", "custom"], "scene") +
-      range("Hour", "hour", 0, 24, 0.25) +
-      `<small data-clock></small>` +
-      select("Light from", settings.from, ["viewer", "scene"], "from") +
-      range("Distance", "distance", 200, 3000, 50) +
-      range("Spread", "spread", 0, 1, 0.05) +
-      range("Height", "height", 60, 900, 10) +
-      range("Strength", "strength", 0.2, 2.5, 0.05) +
-      range("Key light", "key", 0, 3, 0.05) +
-      range("Fill", "fill", 0, 2.5, 0.05) +
-      range("Depth", "bump", 0, 6, 0.1) +
-      range("Sparkle", "sparkle", 0, 10, 0.05) +
-      range("Ball radius", "ballRadius", 40, 1500, 10) +
-      range("Tilt range°", "ballRange", 5, 60, 1) +
-      range("Hat light", "hatLight", 0, 2.5, 0.05) +
-      select("Ornament", settings.ornament, ORNAMENTS, "ornament") +
-      select("Ornament colour", settings.ornamentColor, Object.keys(ORNAMENT_COLORS), "ornamentColor") +
-      range("Ornament opacity", "ornamentOpacity", 0, 1.2, 0.02) +
-      range("Portrait blend", "ornamentBlend", 0, 1, 0.02) +
-      range("Fade centre x", "ornamentFadeX", -1, 1, 0.01) +
-      range("Fade centre y", "ornamentFadeY", -1, 1, 0.01) +
-      range("Fade from", "ornamentFadeStart", 0, 2, 0.01) +
-      range("Solid at", "ornamentFadeEnd", 0, 2, 0.01) +
-      range("Hanger tilt°", "ornamentHang", -90, 90, 1) +
-      range("Camera blur", "cameraBlur", 0, 40, 1) +
-      select("Camera facing", settings.cameraFacing, ["back", "front"], "cameraFacing") +
-      (window.seasons ? select("Season", window.seasons.state.season, ["none", "winter", "fall"], "season") : "") +
-      `<div class="lit-toggles">${toggle("Extreme sparkle", "extreme")}${toggle("Gold edges", "goldEdges")}` +
-      `${toggle("Gold buttons", "goldButtons")}${toggle("Gold title", "goldTitle")}${toggle("Gold subtitle", "goldSubtitle")}` +
-      `${toggle("Profile: gold edge only", "ringEdge")}` +
-      `${toggle("Banner parallax", "parallax")}${toggle("Fade follows highlight", "ornamentFadeFollow")}` +
-      `${toggle("Cursor light", "cursor")}${toggle("Phone tilt", "motion")}${toggle("Show ball", "showBall")}${toggle("Camera (experimental)", "camera")}${window.seasons ? toggle("Santa hat", "hat") : ""}${toggle("Guides", "guides")}${toggle("WASD tilt", "tilt")}</div>` +
-      select("Ring runes", settings.ring.metal, MATERIALS, "ring.metal") +
-      select("Ring stone", settings.ring.stone, MATERIALS, "ring.stone") +
-      select("Border runes", settings.border.metal, MATERIALS, "border.metal") +
-      select("Border stone", settings.border.stone, MATERIALS, "border.stone") +
-      `<small>Shift+click: aim · Alt+click: pin light · WASD: tilt (if on) · R: untilt · L or 6 quick taps: show/hide</small>` +
-      `<div class="lit-buttons"><button type="button" data-reset>Reset aim</button><button type="button" data-replay>Replay intro</button>` +
-      `<a href="${window.route ? window.route.staticUrl : "static/"}">Static version</a></div>`;
+      section("lighting", "Environment / lighting",
+        select("Light", settings.light, ["video", "pointer", "orbit"], "light") +
+        select("Scene", settings.scene, ["auto", "day", "sunset", "night", "custom"], "scene") +
+        range("Hour", "hour", 0, 24, 0.25) +
+        `<small data-clock></small>` +
+        select("Light from", settings.from, ["viewer", "scene"], "from") +
+        range("Distance", "distance", 200, 3000, 50) +
+        range("Spread", "spread", 0, 1, 0.05) +
+        range("Height", "height", 60, 900, 10) +
+        range("Strength", "strength", 0.2, 2.5, 0.05) +
+        range("Key light", "key", 0, 3, 0.05) +
+        range("Fill", "fill", 0, 2.5, 0.05) +
+        toggles(toggle("Cursor light", "cursor"), toggle("Guides", "guides")) +
+        `<small>Shift+click: aim · Alt+click: pin light</small>` +
+        `<div class="lit-buttons"><button type="button" data-reset>Reset aim</button>` +
+        `<button type="button" data-replay>Replay intro</button></div>`) +
+      section("materials", "Materials / gold",
+        range("Depth", "bump", 0, 6, 0.1) +
+        range("Sparkle", "sparkle", 0, 10, 0.05) +
+        select("Ring runes", settings.ring.metal, MATERIALS, "ring.metal") +
+        select("Ring stone", settings.ring.stone, MATERIALS, "ring.stone") +
+        select("Border runes", settings.border.metal, MATERIALS, "border.metal") +
+        select("Border stone", settings.border.stone, MATERIALS, "border.stone") +
+        toggles(toggle("Extreme sparkle", "extreme"), toggle("Gold edges", "goldEdges"),
+                toggle("Gold buttons", "goldButtons"), toggle("Gold title", "goldTitle"),
+                toggle("Gold subtitle", "goldSubtitle"), toggle("Profile: gold edge only", "ringEdge"))) +
+      section("seasonal", "Seasonal",
+        (window.seasons ? select("Season", window.seasons.state.season, ["none", "winter", "fall"], "season") : "") +
+        (window.seasons ? toggles(toggle("Santa hat", "hat")) : "") +
+        range("Hat light", "hatLight", 0, 2.5, 0.05) +
+        select("Ornament", settings.ornament, ORNAMENTS, "ornament") +
+        select("Ornament colour", settings.ornamentColor, Object.keys(ORNAMENT_COLORS), "ornamentColor") +
+        range("Ornament opacity", "ornamentOpacity", 0, 1.2, 0.02) +
+        range("Hanger tilt°", "ornamentHang", -90, 90, 1) +
+        `<small>Portrait ornament</small>` +
+        range("Portrait blend", "ornamentBlend", 0, 1, 0.02) +
+        range("Fade centre x", "ornamentFadeX", -1, 1, 0.01) +
+        range("Fade centre y", "ornamentFadeY", -1, 1, 0.01) +
+        range("Fade from", "ornamentFadeStart", 0, 2, 0.01) +
+        range("Solid at", "ornamentFadeEnd", 0, 2, 0.01) +
+        toggles(toggle("Fade follows highlight", "ornamentFadeFollow")) +
+        `<small>Ctrl+click the ball: fade centre</small>`) +
+      section("motion", "Phone / motion",
+        range("Ball radius", "ballRadius", 40, 1500, 10) +
+        range("Tilt range°", "ballRange", 5, 60, 1) +
+        toggles(toggle("Phone tilt", "motion"), toggle("Show ball", "showBall"),
+                toggle("Banner parallax", "parallax"), toggle("WASD tilt", "tilt")) +
+        `<small>WASD: tilt (if on) · R: untilt</small>`) +
+      section("camera", "Camera (experimental)",
+        toggles(toggle("Camera", "camera")) +
+        range("Camera blur", "cameraBlur", 0, 40, 1) +
+        select("Camera facing", settings.cameraFacing, ["back", "front"], "cameraFacing")) +
+      `<small>L or 6 quick taps: show/hide</small>` +
+      `<div class="lit-buttons"><a href="${window.route ? window.route.staticUrl : "static/"}">Static version</a></div>`;
+    p.addEventListener("toggle", e => {
+      const sec = e.target.dataset && e.target.dataset.sec;
+      if (!sec) return;
+      open[sec] = e.target.open;
+      try { localStorage.setItem("lit-panel-open", JSON.stringify(open)); } catch (err) {}
+    }, true);
     p.addEventListener("input", e => {
       const key = e.target.dataset.set;
       if (!key) return;
@@ -1825,7 +1852,13 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
         display: grid; grid-template-columns: 74px 52px 1fr; gap: 3px 6px; align-items: center;
         padding: 8px 10px; font: 11px/1.3 system-ui, sans-serif; color: #e6e6ea;
         background: rgba(20, 21, 27, .88); border-radius: 8px }
-      .lit-panel small, .lit-head, .lit-toggles, .lit-buttons { grid-column: 1 / -1 }
+      .lit-panel small, .lit-head, .lit-toggles, .lit-buttons, .lit-sec { grid-column: 1 / -1 }
+      .lit-sec { border-top: 1px solid rgba(255, 255, 255, .12); padding: 2px 0 }
+      .lit-sec > summary { cursor: pointer; padding: 4px 0; font-weight: 600; color: #cfd2e0;
+        list-style-position: inside; user-select: none }
+      .lit-sec > summary:hover { color: #fff }
+      .lit-grid { display: grid; grid-template-columns: 74px 52px 1fr; gap: 3px 6px; align-items: center;
+        padding: 2px 0 6px }
       .lit-head { display: flex; align-items: center; justify-content: space-between }
       .lit-panel .lit-close { font-size: 20px; line-height: 1; width: 32px; height: 32px; margin: -6px -6px -6px 0;
         border: 0; border-radius: 6px; background: none; color: #e6e6ea; cursor: pointer }
