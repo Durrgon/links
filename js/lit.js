@@ -63,6 +63,7 @@
                                //   dots | bumpy | portrait (the picture painted on it)
                                //   (#ornament, or #glass, #peppermint, ...)
     ornamentColor: "red",      // red | gold | blue | purple | green
+    ornamentBlend: 0.5,        // portrait: the ball's colour over the picture (overlay, 0..1)
     ornamentOpacity: 1.0,      // the ball's opacity (x its own: glass is clear in the middle)
     ornamentHang: 45,          // the cap and loop, tilted this far to the left (degrees)
     hatLight: 1.55,            // Santa hat: a fixed light above it, so it never sits dark
@@ -283,7 +284,8 @@
   uniform int uOrnStyle;           // uMode 4: 1 glass, 2 peppermint, 3 dots, 4 bumpy,
                                    //   5 portrait (uTex, the avatar, painted on its front)
   uniform vec3 uOrnCol;
-  uniform float uOrnAlpha;         // uMode 4: opacity multiplier
+  uniform float uOrnAlpha;
+  uniform float uOrnBlend;         // uMode 4, portrait: how much the ball's colour overlays it         // uMode 4: opacity multiplier
   uniform float uOrnHang;          // uMode 4: the cap and loop's tilt (radians, > 0 = left)         // uMode 3: a fixed light from above the hat (strength)
   uniform vec4 uBend;              // uMode 3, the tail: pivot (x, y, device px from the image's
                                    // corner), turn (radians, > 0 away from the circle), reach
@@ -433,6 +435,16 @@
         metalCol = mix(metalCol, vec3(1.0, 0.78, 0.35), rim);   // the label's gold rim
         float metal = 1.0 - paint;
         vec3 diff = mix(base * 0.18, paintCol, paint);
+        if (uOrnStyle == 5) {
+          // the ball's colour over the picture, like an overlay blend layer at uOrnBlend: the
+          // tinted picture is then the ball's own shiny metal, so it reflects like the rest
+          vec3 ov = mix(2.0 * paintCol * base, 1.0 - 2.0 * (1.0 - paintCol) * (1.0 - base),
+                        step(0.5, paintCol));
+          float k = uOrnBlend * paint;
+          metalCol = mix(metalCol, ov, k);
+          metal = mix(metal, 1.0, k);
+          diff = mix(diff, base * 0.18, k);
+        }
         vec3 spec = mix(vec3(0.05), metalCol, metal);
         vec3 c = shine(vec3(sp, 0.0) + n * uImg.z * 0.6, n, diff, spec, mix(40.0, 160.0, metal), refl);
         // glass: tinted, the specular adds on top even where the picture shows
@@ -1599,6 +1611,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     gl.uniform3fv(U.uOrnCol, ORNAMENT_COLORS[settings.ornamentColor] || ORNAMENT_COLORS.red);
     gl.uniform4f(U.uImg, cx, cy, r, 0);
     gl.uniform1f(U.uOrnAlpha, settings.ornamentOpacity);
+    gl.uniform1f(U.uOrnBlend, settings.ornamentBlend);
     gl.uniform1f(U.uOrnHang, settings.ornamentHang * Math.PI / 180);
     gl.uniform4f(U.uRect, cx - r * 1.4, cy - r * 1.4, r * 2.8, r * 2.45);   // room for the hanger
     if (scissor) { gl.enable(gl.SCISSOR_TEST); gl.scissor(...scissor); }
@@ -1708,6 +1721,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       select("Ornament", settings.ornament, ORNAMENTS, "ornament") +
       select("Ornament colour", settings.ornamentColor, Object.keys(ORNAMENT_COLORS), "ornamentColor") +
       range("Ornament opacity", "ornamentOpacity", 0, 1.2, 0.02) +
+      range("Portrait blend", "ornamentBlend", 0, 1, 0.02) +
       range("Hanger tilt°", "ornamentHang", -90, 90, 1) +
       range("Camera blur", "cameraBlur", 0, 40, 1) +
       select("Camera facing", settings.cameraFacing, ["back", "front"], "cameraFacing") +
