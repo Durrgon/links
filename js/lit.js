@@ -313,7 +313,10 @@
   canvas.style.cssText = "position:fixed;left:0;top:0;pointer-events:none;z-index:10;" +
     "opacity:0;transition:opacity 90ms ease-out";   // fades in with the card (css/main.css)
   const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, antialias: false });
-  const giveUp = () => document.documentElement.classList.remove("lit-pending", "loading");   // static stays
+  const giveUp = () => {                       // static stays
+    document.documentElement.classList.remove("lit-pending", "loading");
+    if (window.litBackgroundReady) window.litBackgroundReady();
+  };
   let revealed = false, pageReady = !window.pageReady;
   if (window.pageReady) window.pageReady.then(() => { pageReady = true; });
   if (!gl) { giveUp(); return; }
@@ -781,6 +784,7 @@
       BU = program(bgl, QUAD_VERT, SCENE_FRAG);
     } catch (e) {
       console.warn("lit.js: night shader failed", e);
+      bgBroken = true;
       return;
     }
     bgMaskTex = newTexture(bgl, maskImg);
@@ -813,15 +817,24 @@
     video.parentElement.append(bg);
   }
 
+  let bgSignalled = false, bgBroken = !bgl;
+  const bgVideoReady = () => (video.readyState >= 2 && video.currentSrc) || bgPosterUploaded
+    || (poster.complete && poster.naturalWidth);
   function drawScene(time) {
     const on = settings.light === "video" && BU && (weights.golden > 0.004 || weights.night > 0.004);
     bg.style.display = on ? "block" : "none";
+    // js/router.js shows a placeholder until the background is decided: graded by this
+    // canvas (once it has a picture to grade), or the plain video when it is day
+    const decided = settings.light !== "video" || bgBroken || (BU && (!on || bgVideoReady()));
+    if (decided && !bgSignalled) {
+      bgSignalled = true;
+      if (on) requestAnimationFrame(() => window.litBackgroundReady && window.litBackgroundReady());
+      else if (window.litBackgroundReady) window.litBackgroundReady();
+    }
     if (!on) {
-      if (revealed) document.documentElement.classList.remove("scene-pre");
       if (snapWanted) snapshotScene(false);
       return;
     }
-    document.documentElement.classList.remove("scene-pre");   // js/router.js's early tint
     // laid over the video inside the same parent, so it moves with the background's tilt shift
     const p = pictureInElement(video.offsetWidth, video.offsetHeight);
     const r = { left: video.offsetLeft + p.left, top: video.offsetTop + p.top, width: p.width, height: p.height };
@@ -2092,7 +2105,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     if (window.route && window.route.flags.has("camera")) { settings.camera = true; syncPanel(); setCamera(true); }   // #camera
     document.documentElement.classList.add("lit");   // hide the static ring and border
     // the card and the canvas are shown together by frame() once everything has loaded
-    if (video) loadImage(SKY_MASK).then(initNight).catch(e => console.warn("lit.js: no sky mask, no night mode", e));
+    if (video) loadImage(SKY_MASK).then(initNight).catch(e => { bgBroken = true; console.warn("lit.js: no sky mask, no night mode", e); });
     requestAnimationFrame(frame);
   }).catch(e => { console.warn("lit.js: textures failed, keeping the static version", e); giveUp(); });
 })();
