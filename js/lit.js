@@ -358,7 +358,8 @@
       metal = sh.b;
       rough = max(sh.a, 0.35);
       diffCol = alb * (1.0 - metal) * 0.68;
-      specCol = mix(vec3(0.03), alb * 1.15, metal);
+      // roughness ~1 (the fur) reflects nothing; the felt a little; the gold its colour
+      specCol = mix(vec3(0.03) * (1.0 - smoothstep(0.95, 0.99, sh.a)), alb * 1.15, metal);
       h0 = 0.0;
     }
     float shin = mix(6.0, 90.0, 1.0 - rough);

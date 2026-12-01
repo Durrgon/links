@@ -27,8 +27,11 @@ The .blend is never saved. Outputs (all the same framing, transparent background
 import bpy, bmesh, sys, math, os, json
 from mathutils import Vector, Euler, Matrix
 
-FUR_ROUGHNESS = 0.95    # the white fur is matte (its Substance roughness map made it shiny);
-                        # the gold lettering keeps the map's roughness
+FUR_ROUGHNESS = 1.0     # the white fur is fully matte and doesn't reflect (its Substance
+                        # roughness map made it shiny); the gold lettering keeps the map's
+                        # roughness. js/lit.js reads roughness ~1 as "no reflection".
+FUR_NORMAL = "D:/BlenderStuff/assets/objects/santa_hat/Textures/normalmap.jpg"   # the stock
+FUR_BUMP = 2.0          # fur detail on the white parts, from the stock normal map, this strong
 HEAD_SCALE = 1.08       # the hat's width as a share of the head's (the avatar circle's) width
 FIT = 1.12              # the head's width where the brim sits, as a share of the brim's
 
@@ -254,11 +257,24 @@ render("hat_metal.png")
 
 
 # ---------- normals in the camera's frame
-def normal(nodes, links):
+fur_normal = bpy.data.images.load(FUR_NORMAL, check_existing=True)
+fur_normal.colorspace_settings.name = "Non-Color"
+
+
+def fur_normal_node(nodes, links):
+    """The stock normal map's fur detail as a world-space normal (Normal Map node output)."""
+    t = nodes.new("ShaderNodeTexImage"); t.image = fur_normal
+    nmap = nodes.new("ShaderNodeNormalMap"); nmap.space = "TANGENT"; nmap.uv_map = "UVMap"
+    nmap.inputs["Strength"].default_value = FUR_BUMP
+    links.new(t.outputs["Color"], nmap.inputs["Color"])
+    return nmap.outputs["Normal"]
+
+
+def normal(nodes, links, fur=False):
     geo = nodes.new("ShaderNodeNewGeometry")
     vt = nodes.new("ShaderNodeVectorTransform")
     vt.vector_type = "NORMAL"; vt.convert_from = "WORLD"; vt.convert_to = "CAMERA"
-    links.new(geo.outputs["Normal"], vt.inputs["Vector"])
+    links.new(fur_normal_node(nodes, links) if fur else geo.outputs["Normal"], vt.inputs["Vector"])
     # camera space: +x right, +y up, +z away from the viewer; store towards the viewer as +z
     flip = nodes.new("ShaderNodeVectorMath"); flip.operation = "MULTIPLY"
     flip.inputs[1].default_value = (1, 1, -1)
@@ -269,8 +285,7 @@ def normal(nodes, links):
     return scale.outputs["Vector"]
 
 
-nm = emit_material("n", normal)
-assign(nm, nm)
+assign(emit_material("n_red", normal), emit_material("n_white", lambda n, l: normal(n, l, fur=True)))
 render("hat_normal.png")
 
 # ---------- plain lit render for the static page
@@ -286,6 +301,10 @@ wnt.links.new(metal_link.from_socket, mix.inputs["Factor"])
 mix.inputs["A"].default_value = FUR_ROUGHNESS
 wnt.links.new(rough_link.from_socket, mix.inputs["B"])
 wnt.links.new(mix.outputs["Result"], bsdf.inputs["Roughness"])
+for l in [l for l in wnt.links if l.to_socket == bsdf.inputs["Specular IOR Level"]]:
+    wnt.links.remove(l)                                  # (its specular map is missing anyway)
+bsdf.inputs["Specular IOR Level"].default_value = 0.0   # fur: no reflection
+wnt.links.new(fur_normal_node(wnt.nodes, wnt.links), bsdf.inputs["Normal"])
 for name, energy, rot in [("key", 3.2, (50, -20, -35)), ("fill", 0.9, (60, 30, 140))]:
     o = bpy.data.objects.new(name, bpy.data.lights.new(name, "SUN"))
     o.data.energy = energy
