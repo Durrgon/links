@@ -20,6 +20,7 @@
   const MAX_LIGHTS = 20;
   const BORDER = { src: "images/lit/border.png", size: 944, slice: 104, tile: 736 };
   const RING = { src: "images/lit/ring.png" };
+  const HAT = { color: "images/hat/santa-hat-color.png", shading: "images/hat/santa-hat-shading.png" };
   const SKY_MASK = "images/lit/sky-mask.png";
 
   // Colours in sRGB 0..1
@@ -247,7 +248,9 @@
   in vec2 vLocal;
   out vec4 outColor;
   uniform sampler2D uTex;
-  uniform int uMode;              // 0 = border (9-slice), 1 = ring, 2 = decal (whole texture)
+  uniform sampler2D uTex2;         // uMode 3: R, G: surface direction x, y; B: metallic; A: roughness
+  uniform int uMode;              // 0 = border (9-slice), 1 = ring, 2 = decal (whole texture),
+                                  // 3 = an object rendered in Blender (the Santa hat)
   uniform vec4 uRect;             // device px
   uniform float uBW;              // border width, device px
   uniform float uSlice;           // slice as a fraction of the texture
@@ -344,6 +347,20 @@
     vec3 diffCol = mix(base * (1.0 - uStoneMet), runeStone * (1.0 - uRuneMet), rune);
     vec3 specCol = mix(mix(vec3(0.04), uStoneSpec, uStoneMet) * (1.0 - groove * 0.6),
                        mix(vec3(0.04), uMetal, uRuneMet), rune);
+    // An object rendered in Blender (the Santa hat): its colour (uTex, slightly
+    // desaturated), and from uTex2 the direction its surface faces, its metal (the gold
+    // lettering) and roughness, lit by the same lights as the frame.
+    if (uMode == 3) {
+      vec4 sh = texture(uTex2, uv, bias);
+      vec2 nxy = sh.rg * 2.0 - 1.0;
+      n = normalize(vec3(nxy.x, -nxy.y, sqrt(max(0.0, 1.0 - dot(nxy, nxy)))));   // page y is down
+      vec3 alb = mix(vec3(dot(m.rgb, vec3(0.299, 0.587, 0.114))), m.rgb, 0.82);
+      metal = sh.b;
+      rough = max(sh.a, 0.35);
+      diffCol = alb * (1.0 - metal) * 0.68;
+      specCol = mix(vec3(0.03), alb * 1.15, metal);
+      h0 = 0.0;
+    }
     float shin = mix(6.0, 90.0, 1.0 - rough);
 
     vec3 pos = vec3(screen, h0 * 6.0 * uDpr);
@@ -974,7 +991,7 @@
   // =====================================================================================
   // Drawing
   // =====================================================================================
-  let texBorder, texRing, clock = null, clockAt = -1e9;
+  let texBorder, texRing, texHat = null, texHatShading = null, clock = null, clockAt = -1e9;
 
   // Intro: the page starts as plain, fully lit daylight (like the static version) and the
   // whole scene, background and the frame's lights together, eases into the current time of
@@ -1170,6 +1187,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       gl.disable(gl.SCISSOR_TEST);
     }
     drawDecals(dpr, scissor);
+    drawHat(dpr, scissor);
     parallax();
     if (!revealed && pageReady) {               // the card and the lit frame appear together,
       revealed = true;                          // complete; then the scene's transition starts
@@ -1354,6 +1372,27 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     if (any) { gl.uniform1f(U.uDecal, 0); gl.disable(gl.SCISSOR_TEST); }
   }
 
+  // The Santa hat (js/seasons.js places it, as an image for the static page): drawn here
+  // lit, where its image is, once its textures have loaded; the image is then hidden.
+  function drawHat(dpr, scissor) {
+    const img = document.querySelector(".santa-hat");
+    const on = !!(img && texHat && img.style.display !== "none");
+    document.documentElement.classList.toggle("lit-hat", on);
+    if (!on) return;
+    const r = img.getBoundingClientRect();
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, texHatShading);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texHat);
+    gl.uniform1i(U.uTex, 0);
+    gl.uniform1i(U.uTex2, 1);
+    gl.uniform1i(U.uMode, 3);
+    gl.uniform4f(U.uRect, r.left * dpr, r.top * dpr, r.width * dpr, r.height * dpr);
+    if (scissor) { gl.enable(gl.SCISSOR_TEST); gl.scissor(...scissor); }
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disable(gl.SCISSOR_TEST);
+  }
+
   // Phone tilt shifts the banner a little inside its frame (the frame crops it, so it is
   // scaled up just enough to keep its edges hidden).
   const banner = document.querySelector(".--instance-image01 .--frame>img");
@@ -1470,6 +1509,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       .lit-buttons a { color: #9ab4ff; margin-left: auto }
       html.lit { touch-action: manipulation }   /* quick taps don't double-tap zoom; pinch still works */
       html.lit .avatar-ring { visibility: hidden }
+      html.lit.lit-hat .santa-hat { visibility: hidden }   /* drawn lit */
       html.lit .avatar-frame::after, html.lit .--instance-image01>.--frame::after { display: none }   /* drawn lit */
       html.lit.lit-gold-subtitle .--instance-text03 { color: transparent }
       html.lit.lit-gold-title .--instance-text01, html.lit.lit-gold-title .--instance-text01 * { color: transparent !important }
@@ -1514,6 +1554,11 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
   Promise.all([loadImage(BORDER.src), loadImage(RING.src)]).then(([b, r]) => {
     texBorder = newTexture(gl, b);   // no mipmaps: its 9-slice repeats would show seams
     texRing = newTexture(gl, r, gl.LINEAR, true);
+    // the hat: not needed to start; drawn once both have loaded
+    Promise.all([loadImage(HAT.color), loadImage(HAT.shading)]).then(([c, s]) => {
+      texHatShading = newTexture(gl, s, gl.LINEAR, true);
+      texHat = newTexture(gl, c, gl.LINEAR, true);
+    }).catch(() => {});
     document.body.append(canvas, guides);
     panel();
     if (window.route && window.route.flags.has("camera")) { settings.camera = true; syncPanel(); setCamera(true); }   // #camera

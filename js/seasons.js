@@ -1,7 +1,8 @@
 // Seasonal touches, on every route (js/router.js loads it):
 //   winter: soft, blurry snow drifting slowly behind the card;
 //   fall:   now and then a few red/orange leaves blow across behind the card;
-//   hat:    a Santa hat on the avatar, on by itself in December.
+//   hat:    a Santa hat on the avatar, on by itself in December (rendered in Blender; see
+//           scripts/make_santa_hat.py; js/lit.js draws it lit where this image is).
 // Winter is on by default for now; the lighting panel (js/lit.js, "Season" and
 // "Santa hat") switches them, and so do the flags #fall, #nosnow, #hat and #nohat.
 // window.seasons.set({ season, hat }) changes them; window.seasons.state reads them.
@@ -26,25 +27,26 @@
   // following the avatar every frame, since on phones the card scrolls.
   // =====================================================================================
   const hat = document.createElement("img");
-  hat.src = "images/santa-hat.svg";
+  hat.src = "images/santa-hat.webp";
+  hat.className = "santa-hat";
   hat.alt = "";
   hat.setAttribute("aria-hidden", "true");
   hat.draggable = false;
   hat.style.cssText = "position:fixed;left:0;top:0;pointer-events:none;z-index:12;display:none;" +
-    "filter:saturate(.62) brightness(.96) drop-shadow(0 2px 2px rgba(0,0,0,.45));transform-origin:0 0";
+    "filter:saturate(.8) drop-shadow(0 2px 2px rgba(0,0,0,.45));transform-origin:0 0";
   let frameEl = null, hatKey = "";
   function placeHat() {
     const on = state.hat && frameEl && !document.documentElement.classList.contains("loading");
     hat.style.display = on ? "block" : "none";
     if (!on) return;
     const r = frameEl.getBoundingClientRect();
-    // sits on the top left of the ring, tipped to the left; the hat is 100 x 80
-    const w = r.width * 0.78, x = r.left + r.width * 0.03, y = r.top - r.width * 0.17;
+    // sits on the top left of the picture's circle (its tilt is in the render); 440 x 501
+    const w = r.width * 0.8, x = r.left - r.width * 0.05, y = r.top - r.width * 0.16;
     const key = `${w.toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)}`;
     if (key === hatKey) return;
     hatKey = key;
     hat.style.width = w + "px";
-    hat.style.transform = `translate(${x}px, ${y}px) rotate(-14deg)`;
+    hat.style.transform = `translate(${x}px, ${y}px)`;
   }
 
   // =====================================================================================
