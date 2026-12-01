@@ -64,6 +64,8 @@
                                //   (#ornament, or #glass, #peppermint, ...)
     ornamentColor: "red",      // red | gold | blue | purple | green
     ornamentBlend: 0.5,        // portrait: the ball's colour over the picture (overlay, 0..1)
+    ornamentFadeStart: 0.4,    // portrait: where the ball's colour starts to fade in (share
+    ornamentFadeEnd: 0.88,     //   of its radius) and where it is solid
     ornamentOpacity: 1.0,      // the ball's opacity (x its own: glass is clear in the middle)
     ornamentHang: 45,          // the cap and loop, tilted this far to the left (degrees)
     hatLight: 1.55,            // Santa hat: a fixed light above it, so it never sits dark
@@ -285,6 +287,7 @@
                                    //   5 portrait (uTex, the avatar, painted on its front)
   uniform vec3 uOrnCol;
   uniform float uOrnAlpha;
+  uniform vec2 uOrnFade;           // uMode 4, portrait: the ball's colour fades in from x to y
   uniform float uOrnBlend;         // uMode 4, portrait: how much the ball's colour overlays it         // uMode 4: opacity multiplier
   uniform float uOrnHang;          // uMode 4: the cap and loop's tilt (radians, > 0 = left)         // uMode 3: a fixed light from above the hat (strength)
   uniform vec4 uBend;              // uMode 3, the tail: pivot (x, y, device px from the image's
@@ -419,12 +422,12 @@
           // the picture wrapped round the ball's front, all of it showing: even in angle on the
           // ball, so on screen it bulges in the middle and squeezes towards its edge
           vec3 ax = vec3(0.0, 0.0, 1.0), rt = vec3(1.0, 0.0, 0.0);
-          float th = acos(clamp(dot(n, ax), -1.0, 1.0)), tmax = 1.0;     // ~57 degrees
+          float th = acos(clamp(dot(n, ax), -1.0, 1.0)), tmax = 1.0;     // ~57 degrees: all of it shows
           vec2 lc = vec2(dot(n, rt), n.y);
           vec2 d = length(lc) > 1e-5 ? normalize(lc) : vec2(0.0);
           vec2 luv = 0.5 + d * (th / tmax) * 0.5;
           float e = th / tmax;
-          pe = e;
+          pe = rr;                                  // the fade goes by the ball's radius on screen
           float aaE = px * 2.0;
           paint = 1.0;
           paintCol = texture(uTex, clamp(luv, 0.0, 1.0)).rgb;
@@ -443,8 +446,10 @@
           metalCol = mix(metalCol, ov, k);
           metal = mix(metal, 1.0, k);
           diff = mix(diff, base * 0.18, k);
-          // round the picture, the ball's own colour
-          float edge = smoothstep(0.82, 1.0, pe);   // just the picture's own edge, then the ball
+          // towards the rim, more and more the ball's own colour
+          // a gradient from uOrnFade.x out to solid at uOrnFade.y (shares of the ball's radius on
+          // screen; the picture's own edge is at 0.84)
+          float edge = smoothstep(uOrnFade.x, max(uOrnFade.y, uOrnFade.x + 0.01), pe);
           metalCol = mix(metalCol, base, edge);
           metal = mix(metal, 1.0, edge);
           diff = mix(diff, base * 0.18, edge);
@@ -1616,6 +1621,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     gl.uniform4f(U.uImg, cx, cy, r, 0);
     gl.uniform1f(U.uOrnAlpha, settings.ornamentOpacity);
     gl.uniform1f(U.uOrnBlend, settings.ornamentBlend);
+    gl.uniform2f(U.uOrnFade, settings.ornamentFadeStart, settings.ornamentFadeEnd);
     gl.uniform1f(U.uOrnHang, settings.ornamentHang * Math.PI / 180);
     gl.uniform4f(U.uRect, cx - r * 1.4, cy - r * 1.4, r * 2.8, r * 2.45);   // room for the hanger
     if (scissor) { gl.enable(gl.SCISSOR_TEST); gl.scissor(...scissor); }
@@ -1726,6 +1732,8 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       select("Ornament colour", settings.ornamentColor, Object.keys(ORNAMENT_COLORS), "ornamentColor") +
       range("Ornament opacity", "ornamentOpacity", 0, 1.2, 0.02) +
       range("Portrait blend", "ornamentBlend", 0, 1, 0.02) +
+      range("Fade from", "ornamentFadeStart", 0, 1, 0.01) +
+      range("Solid at", "ornamentFadeEnd", 0, 1, 0.01) +
       range("Hanger tilt°", "ornamentHang", -90, 90, 1) +
       range("Camera blur", "cameraBlur", 0, 40, 1) +
       select("Camera facing", settings.cameraFacing, ["back", "front"], "cameraFacing") +
