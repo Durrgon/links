@@ -329,6 +329,7 @@
   uniform int uOrnStyle;           // uMode 4: 1 glass, 2 peppermint, 3 dots, 4 bumpy,
                                    //   5 portrait (uTex, the avatar, painted on its front)
   uniform vec3 uOrnCol;
+  uniform vec2 uOrnShake;          // uMode 4, portrait: the picture's shake (ball radii)
   uniform float uOrnAlpha;
   uniform int uOrnFollow;          // uMode 4, portrait: 1 = the fade centres on the highlight
   uniform vec2 uOrnFadeAt;         // uMode 4, portrait: where the fade is centred (ball radii)
@@ -490,6 +491,7 @@
           pe = length(p - fadeAt);                  // the fade spreads out from a point
           float aaE = px * 2.0;
           paint = 1.0;
+          luv -= uOrnShake * 0.5 / tmax;                      // the easter egg's shake
           paintCol = texture(uTex, clamp(luv, 0.0, 1.0)).rgb;
           a = 1.0;
         }
@@ -814,7 +816,12 @@
   function drawScene(time) {
     const on = settings.light === "video" && BU && (weights.golden > 0.004 || weights.night > 0.004);
     bg.style.display = on ? "block" : "none";
-    if (!on) return;
+    if (!on) {
+      if (revealed) document.documentElement.classList.remove("scene-pre");
+      if (snapWanted) snapshotScene(false);
+      return;
+    }
+    document.documentElement.classList.remove("scene-pre");   // js/router.js's early tint
     // laid over the video inside the same parent, so it moves with the background's tilt shift
     const p = pictureInElement(video.offsetWidth, video.offsetHeight);
     const r = { left: video.offsetLeft + p.left, top: video.offsetTop + p.top, width: p.width, height: p.height };
@@ -846,6 +853,7 @@
     bgl.uniform1f(BU.uTime, time);
     bgl.uniform1f(BU.uAspect, r.width / r.height);
     bgl.drawArrays(bgl.TRIANGLE_STRIP, 0, 4);
+    if (snapWanted) snapshotScene(true);
   }
 
   // =====================================================================================
@@ -1324,6 +1332,21 @@
   function saveScene() {
     if (cam.stream || !revealed) return;
     try { localStorage.setItem("lit-last-scene", JSON.stringify({ golden: weights.golden, night: weights.night })); } catch (e) {}
+    snapWanted = intro.e >= 1;                 // and the graded background, on the next frame
+  }
+  // A small JPEG of the graded background, which js/router.js shows from the first frame of
+  // the next visit (until this script's own background is up). Taken right after drawing,
+  // while the canvas still holds the frame; removed when the scene is plain day.
+  let snapWanted = false;
+  function snapshotScene(on) {
+    snapWanted = false;
+    try {
+      if (!on) { localStorage.removeItem("lit-last-bg"); return; }
+      const c = document.createElement("canvas");
+      c.width = 720; c.height = Math.round(720 * bg.height / bg.width);
+      c.getContext("2d").drawImage(bg, 0, 0, c.width, c.height);
+      localStorage.setItem("lit-last-bg", c.toDataURL("image/jpeg", 0.72));
+    } catch (e) {}
   }
   addEventListener("pagehide", saveScene);
   setInterval(saveScene, 5000);
@@ -1713,9 +1736,12 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     document.documentElement.classList.toggle("lit-ornament", style > 0);
     if (style <= 0 || !ring) return false;
     const fr = ring.getBoundingClientRect();
-    const sh = window.avatarShake || { x: 0, y: 0 };       // js/easter-egg.js: it shakes too
-    const cx = (fr.left + fr.width / 2 + sh.x) * dpr, cy = (fr.top + fr.height / 2 + sh.y) * dpr;
+    const cx = (fr.left + fr.width / 2) * dpr, cy = (fr.top + fr.height / 2) * dpr;
     const r = fr.width * 0.7435 / 2 * dpr;                  // the avatar's circle (as js/seasons.js)
+    // js/easter-egg.js shakes the picture: the portrait's painted picture moves with it (the
+    // other styles show the real one, which moves by itself); the ball stays put
+    const sh = window.avatarShake || { x: 0, y: 0 };
+    gl.uniform2f(U.uOrnShake, sh.x * dpr / r, sh.y * dpr / r);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texAvatar);
     gl.uniform1i(U.uTex, 0);

@@ -37,6 +37,21 @@
   // complete in one go; a route with "pending" shows it itself once it has started.
   // After 3 s it is shown regardless.
   html.classList.add("loading");
+
+  // Live-lit: until js/lit.js grades the background (day, golden hour, night), the plain
+  // video would show full daylight and then jump. Show a snapshot of the graded background
+  // the last visit ended on instead (js/lit.js saves it, and takes it away once its own
+  // background is showing). None saved (first visit, or it was day): the plain video.
+  if (config.pending) {
+    let snap = null;
+    try { snap = localStorage.getItem("lit-last-bg"); } catch (e) {}
+    if (snap && snap.startsWith("data:image/")) {
+      const st = document.createElement("style");
+      st.textContent = `html.scene-pre .--site-bg::before { background: url("${snap}") 50% 0 / cover no-repeat }`;
+      document.head.append(st);
+      html.classList.add("scene-pre");
+    }
+  }
   if (config.pending) html.classList.add(config.pending);
   for (const [href, as] of config.preload || []) {
     const l = document.createElement("link");
@@ -56,7 +71,7 @@
   if (!config.pending) window.pageReady.then(() => html.classList.remove("loading"));
   setTimeout(() => {
     html.classList.remove("loading");
-    if (config.pending && !html.classList.contains("lit")) html.classList.remove(config.pending);
+    if (config.pending && !html.classList.contains("lit")) html.classList.remove(config.pending, "scene-pre");
   }, 3000);
 
   // the scripts every route has, then the route's own, once the page's markup is there
