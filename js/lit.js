@@ -113,9 +113,12 @@
                          "ornamentFadeX", "ornamentFadeY", "ornamentFadeStart", "ornamentFadeEnd"];
   const ORNAMENT_DEFAULTS = {
     glass: { ornamentBlend: 1 },          // blend 1: solid, the fade does nothing
-    peppermint: { ornamentBlend: 1 },
-    dots: { ornamentBlend: 1 },
-    bumpy: { ornamentBlend: 1 },
+    peppermint: { ornamentBlend: 0.3, ornamentFadeX: 0.27, ornamentFadeY: 0.25,
+                  ornamentFadeStart: 1.13, ornamentFadeEnd: 1.29 },
+    dots: { ornamentOpacity: 0.72, ornamentBlend: 0.82, ornamentFadeX: 0.79, ornamentFadeY: 0.41,
+            ornamentFadeStart: 1.71, ornamentFadeEnd: 1.39 },
+    bumpy: { ornamentBlend: 0.76, ornamentFadeX: 0.32, ornamentFadeY: 0.16,
+             ornamentFadeStart: 0.91, ornamentFadeEnd: 1.32 },
     portrait: {},
   };
   const ornamentBase = Object.fromEntries(ORNAMENT_KEYS.map(k => [k, settings[k]]));
