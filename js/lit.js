@@ -60,8 +60,11 @@
     showBall: false,           // debug: show where the phone-tilt ball is and what it lights
     ballRadius: 300,           // phone tilt: radius of the ball's pool of light, CSS px
     ornament: "off",           // the avatar as a Christmas bauble: off | glass | peppermint |
-                               //   dots | bumpy (#ornament, or #glass, #peppermint, ...)
+                               //   dots | bumpy | portrait (the picture painted on it)
+                               //   (#ornament, or #glass, #peppermint, ...)
     ornamentColor: "red",      // red | gold | blue | purple | green
+    ornamentOpacity: 1.0,      // the ball's opacity (x its own: glass is clear in the middle)
+    ornamentHang: 45,          // the cap and loop, tilted this far to the left (degrees)
     hatLight: 1.55,            // Santa hat: a fixed light above it, so it never sits dark
     ballRange: 25,             // phone tilt: degrees of tilt that take the ball to an edge
     goldButtons: true,         // a gold edge line around each link button
@@ -91,7 +94,7 @@
   };
   if (window.route && window.route.flags.has("goldedges")) settings.goldEdges = true;   // #goldedges
   if (window.route && window.route.flags.has("stonering")) settings.ringEdge = false;   // #stonering
-  const ORNAMENTS = ["off", "glass", "peppermint", "dots", "bumpy"];
+  const ORNAMENTS = ["off", "glass", "peppermint", "dots", "bumpy", "portrait"];
   const ORNAMENT_COLORS = { red: [0.75, 0.05, 0.03], gold: [0.95, 0.62, 0.12], blue: [0.08, 0.22, 0.85],
                             purple: [0.45, 0.1, 0.8], green: [0.1, 0.6, 0.12] };
   if (window.route) {
@@ -99,6 +102,14 @@
     if (f.has("ornament")) settings.ornament = "peppermint";
     for (const o of ORNAMENTS) if (o !== "off" && f.has(o)) settings.ornament = o;
     for (const c in ORNAMENT_COLORS) if (f.has(c)) settings.ornamentColor = c;
+    // while the Santa hat is on (December) and nothing is asked for, each load is the hat
+    // or a bauble of a random style and colour, half and half
+    const asked = f.has("hat") || f.has("nohat") || settings.ornament !== "off";
+    if (!asked && window.seasons && window.seasons.state.hat && Math.random() < 0.5) {
+      const pick = a => a[Math.floor(Math.random() * a.length)];
+      settings.ornament = pick(ORNAMENTS.slice(1));
+      if (![...f].some(w => w in ORNAMENT_COLORS)) settings.ornamentColor = pick(Object.keys(ORNAMENT_COLORS));
+    }
   }
   const aim = { x: null, y: null };          // null = the card's centre
   const pinned = { x: null, y: null };       // null = brightest spot of the video
@@ -269,8 +280,11 @@
   uniform sampler2D uTex2;         // uMode 3: R, G: surface direction x, y; B: metallic; A: roughness
   uniform vec4 uImg;               // uMode 3: where the image is (device px; the quad can be bigger)
   uniform float uHatLight;
-  uniform int uOrnStyle;           // uMode 4: 1 glass, 2 peppermint, 3 dots, 4 bumpy
-  uniform vec3 uOrnCol;         // uMode 3: a fixed light from above the hat (strength)
+  uniform int uOrnStyle;           // uMode 4: 1 glass, 2 peppermint, 3 dots, 4 bumpy,
+                                   //   5 portrait (uTex, the avatar, painted on its front)
+  uniform vec3 uOrnCol;
+  uniform float uOrnAlpha;         // uMode 4: opacity multiplier
+  uniform float uOrnHang;          // uMode 4: the cap and loop's tilt (radians, > 0 = left)         // uMode 3: a fixed light from above the hat (strength)
   uniform vec4 uBend;              // uMode 3, the tail: pivot (x, y, device px from the image's
                                    // corner), turn (radians, > 0 away from the circle), reach
                                    // (px from the pivot at which the turn is full); w 0 = none
@@ -397,37 +411,65 @@
           float rib = sin(lon * 26.0);
           n = normalize(n + vec3(cos(lon), 0.0, -sin(lon)) * rib * 0.22 * cos(lat));
         }
+        vec3 paintCol = vec3(0.85);
+        float rim = 0.0;
+        if (uOrnStyle == 5) {
+          // the picture as a round label wrapped on the ball's front, centred on a direction
+          // that sways a little, so it reads as painted on a curved surface
+          float yaw = 0.2 * sin(uTime * 0.0009);
+          vec3 ax = vec3(sin(yaw), 0.0, cos(yaw)), rt = vec3(cos(yaw), 0.0, -sin(yaw));
+          float th = acos(clamp(dot(n, ax), -1.0, 1.0)), tmax = 0.95;   // ~54 degrees
+          vec2 lc = vec2(dot(n, rt), n.y);
+          vec2 d = length(lc) > 1e-5 ? normalize(lc) : vec2(0.0);
+          vec2 luv = 0.5 + d * (th / tmax) * 0.5;
+          float e = th / tmax;
+          float aaE = px * 2.0;
+          paint = 1.0 - smoothstep(1.0 - aaE, 1.0 + aaE, e);
+          rim = smoothstep(0.93 - aaE, 0.93 + aaE, e) * (1.0 - smoothstep(1.06 - aaE, 1.06 + aaE, e));
+          paintCol = texture(uTex, luv).rgb;
+          paint *= 1.0 - rim;
+          a = 0.97;
+        }
         vec3 metalCol = mix(base, vec3(0.95, 0.93, 0.9), paint);
+        metalCol = mix(metalCol, vec3(1.0, 0.78, 0.35), rim);   // the label's gold rim
         float metal = 1.0 - paint;
-        vec3 diff = mix(base * 0.18, vec3(0.85), paint);
+        vec3 diff = mix(base * 0.18, paintCol, paint);
         vec3 spec = mix(vec3(0.05), metalCol, metal);
         vec3 c = shine(vec3(sp, 0.0) + n * uImg.z * 0.6, n, diff, spec, mix(40.0, 160.0, metal), refl);
         // glass: tinted, the specular adds on top even where the picture shows
+        a = clamp(a * uOrnAlpha, 0.0, 1.0);
         c = c * a + refl;
         outc = vec4(c, a) * cov;
       }
+      // the cap and loop are drawn upright in a frame turned round the ball's centre (q), so
+      // they sit tilted on the ball; their normals are turned back (hang)
+      float ch = cos(uOrnHang), sh = sin(uOrnHang);
+      vec2 q = vec2(p.x * ch - p.y * sh, p.x * sh + p.y * ch);
+      mat2 back = mat2(ch, -sh, sh, ch);   // columns: q frame -> page
       // the hanging loop: a small torus above the cap
       vec2 lc = vec2(0.0, -1.2);
-      float lt = (length(p - lc) - 0.085) / 0.024;
-      if (abs(lt) < 1.0 + px / 0.024 && p.y < -1.08) {
+      float lt = (length(q - lc) - 0.085) / 0.024;
+      if (abs(lt) < 1.0 + px / 0.024 && q.y < -1.08) {
         float lcov = 1.0 - smoothstep(1.0 - px / 0.024, 1.0 + px / 0.024, abs(lt));
-        vec2 dir = normalize(p - lc);
+        vec2 dir = normalize(q - lc);
         float tt = clamp(lt, -1.0, 1.0);
         vec3 n = normalize(vec3(dir * tt, sqrt(max(0.0, 1.0 - tt * tt))));
+        n.xy = back * n.xy;
         vec3 c = shine(vec3(sp, 0.0), n, vec3(0.05), vec3(0.85, 0.85, 0.82), 120.0, refl) + refl;
         outc = over(vec4(c, 1.0) * lcov, outc);
       }
       // the cap: a short ridged silver cylinder sitting into the top of the ball
       float cw = 0.2, ct = -1.11, cb = -0.93;
-      float ccov = (1.0 - smoothstep(cw - px, cw + px, abs(p.x)))
-                 * smoothstep(ct - px, ct + px, p.y) * (1.0 - smoothstep(cb - px, cb + px, p.y));
+      float ccov = (1.0 - smoothstep(cw - px, cw + px, abs(q.x)))
+                 * smoothstep(ct - px, ct + px, q.y) * (1.0 - smoothstep(cb - px, cb + px, q.y));
       if (ccov > 0.0) {
-        float x = p.x / cw;
+        float x = q.x / cw;
         vec3 n = normalize(vec3(x * 0.9, -0.25, sqrt(max(0.05, 1.0 - x * x * 0.81))));
-        float ridge = sin((p.y - cb) / (cb - ct) * 3.1416 * 7.0);
-        n = normalize(n + vec3(0.0, ridge * 0.25 * smoothstep(ct + 0.06, cb, p.y), 0.0));
-        float lip = smoothstep(ct + 0.035, ct + 0.02, p.y);            // a rolled rim on top
+        float ridge = sin((q.y - cb) / (cb - ct) * 3.1416 * 7.0);
+        n = normalize(n + vec3(0.0, ridge * 0.25 * smoothstep(ct + 0.06, cb, q.y), 0.0));
+        float lip = smoothstep(ct + 0.035, ct + 0.02, q.y);            // a rolled rim on top
         n = normalize(n + vec3(0.0, -lip * 0.6, 0.0));
+        n.xy = back * n.xy;
         vec3 c = shine(vec3(sp, 0.0), n, vec3(0.04), vec3(0.82, 0.82, 0.8), 90.0, refl) + refl;
         outc = over(vec4(c, 1.0) * ccov, outc);
       }
@@ -1157,6 +1199,7 @@
   // =====================================================================================
   // Drawing
   // =====================================================================================
+  let texAvatar = null;
   let texBorder, texRing, texHat = null, texHatShading = null, texTail = null, texTailShading = null;
   let clock = null, clockAt = -1e9;
 
@@ -1542,17 +1585,23 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
   // The avatar as a Christmas bauble (settings.ornament): a shiny ball over the picture
   // with a silver cap and loop; it takes the place of the Santa hat while it is on.
   function drawOrnament(dpr, scissor) {
-    const style = ORNAMENTS.indexOf(settings.ornament);
+    const style = settings.ornament === "portrait" && !texAvatar ? 0   // the hat until it loads
+      : ORNAMENTS.indexOf(settings.ornament);
     document.documentElement.classList.toggle("lit-ornament", style > 0);
     if (style <= 0 || !ring) return false;
     const fr = ring.getBoundingClientRect();
     const cx = (fr.left + fr.width / 2) * dpr, cy = (fr.top + fr.height / 2) * dpr;
     const r = fr.width * 0.7435 / 2 * dpr;                  // the avatar's circle (as js/seasons.js)
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texAvatar);
+    gl.uniform1i(U.uTex, 0);
     gl.uniform1i(U.uMode, 4);
     gl.uniform1i(U.uOrnStyle, style);
     gl.uniform3fv(U.uOrnCol, ORNAMENT_COLORS[settings.ornamentColor] || ORNAMENT_COLORS.red);
     gl.uniform4f(U.uImg, cx, cy, r, 0);
-    gl.uniform4f(U.uRect, cx - r * 1.05, cy - r * 1.36, r * 2.1, r * 2.42);
+    gl.uniform1f(U.uOrnAlpha, settings.ornamentOpacity);
+    gl.uniform1f(U.uOrnHang, settings.ornamentHang * Math.PI / 180);
+    gl.uniform4f(U.uRect, cx - r * 1.4, cy - r * 1.4, r * 2.8, r * 2.45);   // room for the hanger
     if (scissor) { gl.enable(gl.SCISSOR_TEST); gl.scissor(...scissor); }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.disable(gl.SCISSOR_TEST);
@@ -1659,6 +1708,8 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       range("Hat light", "hatLight", 0, 2.5, 0.05) +
       select("Ornament", settings.ornament, ORNAMENTS, "ornament") +
       select("Ornament colour", settings.ornamentColor, Object.keys(ORNAMENT_COLORS), "ornamentColor") +
+      range("Ornament opacity", "ornamentOpacity", 0, 1.2, 0.02) +
+      range("Hanger tilt°", "ornamentHang", -90, 90, 1) +
       range("Camera blur", "cameraBlur", 0, 40, 1) +
       select("Camera facing", settings.cameraFacing, ["back", "front"], "cameraFacing") +
       (window.seasons ? select("Season", window.seasons.state.season, ["none", "winter", "fall"], "season") : "") +
@@ -1777,6 +1828,8 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       texTailShading = newTexture(gl, ts, gl.LINEAR, true);
       texHat = newTexture(gl, c, gl.LINEAR, true);
     }).catch(() => {});
+    const av = document.querySelector(".avatar-frame .avatar");     // for the portrait bauble
+    if (av) loadImage(av.currentSrc || av.src).then(i => { texAvatar = newTexture(gl, i, gl.LINEAR, true); }).catch(() => {});
     document.body.append(canvas, guides);
     panel();
     if (window.route && window.route.flags.has("camera")) { settings.camera = true; syncPanel(); setCamera(true); }   // #camera
