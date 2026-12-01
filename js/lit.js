@@ -105,6 +105,32 @@
   const ORNAMENTS = ["off", "glass", "peppermint", "dots", "bumpy", "portrait"];
   const ORNAMENT_COLORS = { red: [0.75, 0.05, 0.03], gold: [0.95, 0.62, 0.12], blue: [0.08, 0.22, 0.85],
                             purple: [0.45, 0.1, 0.8], green: [0.1, 0.6, 0.12] };
+  // Each style's own settings (over the ornament* defaults in settings above). The panel's
+  // Seasonal section can tune them per style ("Next style", then the sliders) and copy the
+  // result back here; tuned values are kept in this browser until then (lit-ornament-tuned).
+  const ORNAMENT_KEYS = ["ornamentOpacity", "ornamentHang", "ornamentBlend", "ornamentFadeFollow",
+                         "ornamentFadeX", "ornamentFadeY", "ornamentFadeStart", "ornamentFadeEnd"];
+  const ORNAMENT_DEFAULTS = {
+    glass: {},
+    peppermint: {},
+    dots: {},
+    bumpy: {},
+    portrait: {},
+  };
+  const ornamentBase = Object.fromEntries(ORNAMENT_KEYS.map(k => [k, settings[k]]));
+  let ornamentTuned = {};
+  try { ornamentTuned = JSON.parse(localStorage.getItem("lit-ornament-tuned")) || {}; } catch (e) {}
+  const ornamentSettings = style =>
+    Object.assign({}, ornamentBase, ORNAMENT_DEFAULTS[style], ornamentTuned[style]);
+  function applyOrnament(style) {
+    if (style && style !== "off") Object.assign(settings, ornamentSettings(style));
+  }
+  function tuneOrnament(key, value) {
+    const style = settings.ornament;
+    if (style === "off" || !ORNAMENT_KEYS.includes(key)) return;
+    (ornamentTuned[style] = ornamentTuned[style] || {})[key] = value;
+    try { localStorage.setItem("lit-ornament-tuned", JSON.stringify(ornamentTuned)); } catch (e) {}
+  }
   if (window.route) {
     const f = window.route.flags;
     if (f.has("ornament")) settings.ornament = "peppermint";
@@ -112,13 +138,21 @@
     for (const c in ORNAMENT_COLORS) if (f.has(c)) settings.ornamentColor = c;
     // while the Santa hat is on (December) and nothing is asked for, each load is the hat
     // or a bauble of a random style and colour, half and half
-    const asked = f.has("hat") || f.has("nohat") || settings.ornament !== "off";
-    if (!asked && window.seasons && window.seasons.state.hat && Math.random() < 0.5) {
+    // never the same look twice running: the last one is remembered in this browser
+    const asked = f.has("hat") || f.has("nohat") || settings.ornament !== "off"
+                  || [...f].some(w => w in ORNAMENT_COLORS);
+    if (!asked && window.seasons && window.seasons.state.hat) {
+      let last = null;
+      try { last = localStorage.getItem("lit-last-look"); } catch (e) {}
       const pick = a => a[Math.floor(Math.random() * a.length)];
-      settings.ornament = pick(ORNAMENTS.slice(1));
-      if (![...f].some(w => w in ORNAMENT_COLORS)) settings.ornamentColor = pick(Object.keys(ORNAMENT_COLORS));
+      const baubles = ORNAMENTS.slice(1).flatMap(o => Object.keys(ORNAMENT_COLORS).map(c => o + ":" + c))
+                                .filter(l => l !== last);
+      const look = last !== "hat" && Math.random() < 0.5 ? "hat" : pick(baubles);
+      if (look !== "hat") [settings.ornament, settings.ornamentColor] = look.split(":");
+      try { localStorage.setItem("lit-last-look", look); } catch (e) {}
     }
   }
+  applyOrnament(settings.ornament);
   const aim = { x: null, y: null };          // null = the card's centre
   const pinned = { x: null, y: null };       // null = brightest spot of the video
 
@@ -1224,6 +1258,7 @@
     settings.ornamentFadeX = Math.round(x * 100) / 100;
     settings.ornamentFadeY = Math.round(y * 100) / 100;
     settings.ornamentFadeFollow = false;
+    for (const k of ["ornamentFadeX", "ornamentFadeY", "ornamentFadeFollow"]) tuneOrnament(k, settings[k]);
     syncPanel();
     for (const k of ["ornamentFadeX", "ornamentFadeY"])
       for (const el of document.querySelectorAll(`.lit-panel [data-set="${k}"]`)) el.value = settings[k];
@@ -1790,6 +1825,11 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
         (window.seasons ? toggles(toggle("Santa hat", "hat")) : "") +
         range("Hat light", "hatLight", 0, 2.5, 0.05) +
         select("Ornament", settings.ornament, ORNAMENTS, "ornament") +
+        `<div class="lit-buttons"><button type="button" data-orn="-1">◀ Prev style</button>` +
+        `<button type="button" data-orn="1">Next style ▶</button>` +
+        `<button type="button" data-orn-copy>Copy defaults</button>` +
+        `<button type="button" data-orn-reset>Reset style</button></div>` +
+        `<small data-orn-note>Changes below are saved for the style shown.</small>` +
         select("Ornament colour", settings.ornamentColor, Object.keys(ORNAMENT_COLORS), "ornamentColor") +
         range("Ornament opacity", "ornamentOpacity", 0, 1.2, 0.02) +
         range("Hanger tilt°", "ornamentHang", -90, 90, 1) +
@@ -1834,11 +1874,49 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       const [a, b] = key.split(".");
       if (b) settings[a][b] = value; else settings[a] = value;
       if (key === "camera") setCamera(value);
+      if (key === "ornament") { applyOrnament(value); syncInputs(); }
+      else tuneOrnament(key, value);
       if ((key === "season" || key === "hat") && window.seasons) window.seasons.set({ [key]: value });
       if (key === "cameraBlur" && cam.stream) styleCamera();
       if (key === "cameraFacing" && settings.camera) { setCamera(false); setCamera(true); }
     });
     syncPanel = () => { for (const el of p.querySelectorAll("input[type=checkbox][data-set]")) el.checked = !!settings[el.dataset.set]; };
+    // every control from settings (after a style's settings are applied)
+    function syncInputs() {
+      for (const el of p.querySelectorAll("[data-set]")) {
+        const [a, b] = el.dataset.set.split(".");
+        const v = b ? settings[a][b] : settings[a];
+        if (el.type === "checkbox") el.checked = !!v; else if (v !== undefined) el.value = v;
+      }
+    }
+    const ornNote = p.querySelector("[data-orn-note]");
+    const note = text => { ornNote.textContent = text; };
+    p.addEventListener("click", e => {
+      const step = e.target.closest("[data-orn]");
+      if (step) {
+        const styles = ORNAMENTS.slice(1);
+        const i = styles.indexOf(settings.ornament);
+        settings.ornament = styles[(i + +step.dataset.orn + styles.length) % styles.length];
+        if (window.seasons && !window.seasons.state.hat) { settings.hat = true; window.seasons.set({ hat: true }); }
+        applyOrnament(settings.ornament);
+        syncInputs();
+        note(`Tuning: ${settings.ornament}`);
+      } else if (e.target.closest("[data-orn-copy]")) {
+        const all = Object.fromEntries(ORNAMENTS.slice(1).map(st => [st, Object.fromEntries(
+          ORNAMENT_KEYS.map(k => [k, ornamentSettings(st)[k]]).filter(([k, v]) => v !== ornamentBase[k]))]));
+        const text = "const ORNAMENT_DEFAULTS = " + JSON.stringify(all, null, 2) + ";";
+        console.log(text);
+        (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+          .then(() => note("Copied (also in the console)."),
+                () => note("Couldn't copy: it's in the console."));
+      } else if (e.target.closest("[data-orn-reset]")) {
+        delete ornamentTuned[settings.ornament];
+        try { localStorage.setItem("lit-ornament-tuned", JSON.stringify(ornamentTuned)); } catch (err) {}
+        applyOrnament(settings.ornament);
+        syncInputs();
+        note(`${settings.ornament}: back to the defaults in the code.`);
+      }
+    });
     p.querySelector("[data-close]").addEventListener("click", () => { p.hidden = true; });
     p.querySelector("[data-replay]").addEventListener("click", () => { introStart = null; });
     p.querySelector("[data-reset]").addEventListener("click", () => {
