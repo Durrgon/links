@@ -937,8 +937,11 @@
     const diff = ((goal - shownHour + 36) % 24) - 12;          // -12..12
     shownHour = (shownHour + diff * (1 - Math.exp(-dt * 2.2)) + 24) % 24;
     const w = weightsAt(shownHour);
-    weights.golden = cam.stream ? 0 : w.golden * intro.e;   // starts as day, eases into the scene
-    weights.night = cam.stream ? 0 : w.night * intro.e;
+    // the first visit starts as day and eases into the scene; later ones ease from the scene
+    // the last visit ended on (introFrom), so a reload barely moves
+    const f0 = introFrom || { golden: 0, night: 0 };
+    weights.golden = cam.stream ? 0 : f0.golden + (w.golden - f0.golden) * intro.e;
+    weights.night = cam.stream ? 0 : f0.night + (w.night - f0.night) * intro.e;
     const { rise, set } = sunTimes;
     bodyAt((shownHour - rise) / (set - rise), sun);
     const night = 24 - (set - rise) + 1;                       // the moon is up a little longer
@@ -1311,14 +1314,32 @@
   // sparkle comes last. Reduced motion: a short fade without the glide.
   const INTRO_MS = reduceMotion ? 400 : 2600;
   let introStart = null;
+  // The scene the last visit showed (this browser): later loads start from it instead of
+  // daylight, without the key lights' glide, over a time that fits how far it has to go.
+  let introFrom = null, introMs = INTRO_MS;
+  try {
+    const last = JSON.parse(localStorage.getItem("lit-last-scene"));
+    if (last && isFinite(last.golden) && isFinite(last.night)) introFrom = last;
+  } catch (e) {}
+  function saveScene() {
+    if (cam.stream || !revealed) return;
+    try { localStorage.setItem("lit-last-scene", JSON.stringify({ golden: weights.golden, night: weights.night })); } catch (e) {}
+  }
+  addEventListener("pagehide", saveScene);
+  setInterval(saveScene, 5000);
   const intro = { e: 0, glide: 0 };           // eased progress: lighting, key-light glide
   const easeInOutCubic = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
   function updateIntro(time) {
     if (introStart === null) introStart = time;
-    const t = Math.min(1, (time - introStart) / INTRO_MS);
+    if (introFrom && time === introStart) {
+      const w = weightsAt(sceneHour());
+      const far = Math.max(Math.abs(w.golden - introFrom.golden), Math.abs(w.night - introFrom.night));
+      introMs = Math.min(INTRO_MS, 300 + far * INTRO_MS);
+    }
+    const t = Math.min(1, (time - introStart) / introMs);
     intro.e = easeInOutCubic(t);
-    intro.glide = reduceMotion ? 1 : easeOutCubic(Math.min(1, t * 1.25));
+    intro.glide = reduceMotion || introFrom ? 1 : easeOutCubic(Math.min(1, t * 1.25));
   }
   // Applied to the lights for this frame: dimmed by the intro, key lights gliding in.
   function introLights(ls) {
@@ -1451,7 +1472,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     gl.uniform2f(U.uCanvas, w, h);
     gl.uniform1f(U.uDpr, dpr);
     gl.uniform1f(U.uBump, settings.bump);
-    gl.uniform1f(U.uSparkle, settings.sparkle * intro.e * intro.e);
+    gl.uniform1f(U.uSparkle, settings.sparkle * (introFrom ? 1 : intro.e * intro.e));
     // normal: ~2.5 px points, 1 in 6, fairly exact; extreme: bigger, 1 in 2, easy to trigger
     gl.uniform4fv(U.uGlint, settings.extreme ? [4.5, 0.5, 40, 30] : [2.5, 0.84, 160, 6]);
     gl.uniform1f(U.uGoldEdges, settings.goldEdges ? 1 : 0);
@@ -1928,7 +1949,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       }
     });
     p.querySelector("[data-close]").addEventListener("click", () => { p.hidden = true; });
-    p.querySelector("[data-replay]").addEventListener("click", () => { introStart = null; });
+    p.querySelector("[data-replay]").addEventListener("click", () => { introStart = null; introFrom = null; });
     p.querySelector("[data-reset]").addEventListener("click", () => {
       aim.x = aim.y = pinned.x = pinned.y = null;
     });
