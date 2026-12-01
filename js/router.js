@@ -42,14 +42,27 @@
   // video would show full daylight and then jump. Show a snapshot of the graded background
   // the last visit ended on instead (js/lit.js saves it, and takes it away once its own
   // background is showing). None saved (first visit, or it was day): the plain video.
+  // The plain video stays hidden until the snapshot has been decoded (the browser would
+  // otherwise paint the daylight video first), and the snapshot fades out over the live
+  // background rather than cutting to it.
+  let snapReady = null;
   if (config.pending) {
     let snap = null;
     try { snap = localStorage.getItem("lit-last-bg"); } catch (e) {}
     if (snap && snap.startsWith("data:image/")) {
       const st = document.createElement("style");
-      st.textContent = `html.scene-pre .--site-bg::before { background: url("${snap}") 50% 0 / cover no-repeat }`;
+      st.textContent = `html.lit-pending .--site-bg::before, html.lit .--site-bg::before {
+          background: url("${snap}") 50% 0 / cover no-repeat;
+          opacity: 0; transition: opacity .5s ease-out }
+        html.scene-pre .--site-bg::before { opacity: 1; transition: none }
+        html.scene-pre .bg-video { visibility: hidden }
+        html.scene-pre:not(.scene-snap) .--site-bg::before { visibility: hidden }`;
       document.head.append(st);
       html.classList.add("scene-pre");
+      const img = new Image();
+      img.src = snap;
+      snapReady = (img.decode ? img.decode() : Promise.resolve()).then(() => html.classList.add("scene-snap"),
+        () => html.classList.remove("scene-pre"));     // unreadable: the plain video after all
     }
   }
   if (config.pending) html.classList.add(config.pending);
@@ -65,7 +78,7 @@
   // for bgReady), then the card (pageReady includes the background too).
   window.bgReady = new Promise(done => document.addEventListener("DOMContentLoaded", () => {
     const video = document.querySelector(".bg-video");
-    if (video && video.poster) image(video.poster).then(done); else done();
+    Promise.all([video && video.poster ? image(video.poster) : 0, snapReady]).then(done);
   }));
   window.pageReady = Promise.all([document.fonts ? document.fonts.load("1em Roboto") : 0, ...images.map(image), window.bgReady]);
   if (!config.pending) window.pageReady.then(() => html.classList.remove("loading"));
