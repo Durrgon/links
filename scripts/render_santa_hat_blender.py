@@ -18,15 +18,20 @@ over it. Whatever of the hat's body pokes into the head is pushed out to its sur
 circle's size against the hat; FIT how much the brim has to stretch; hat_head.json gives
 where the circle is in the image, for js/seasons.js.
 The .blend is never saved. Outputs (all the same framing, transparent background):
-  hat_albedo.png  colour (the stock red; the white band's own texture with the gold name)
+  hat_albedo.png  colour (the stock texture; NAME_ON_BAND: the band's custom gold name)
   hat_normal.png  surface direction in the camera's frame (RGB = XYZ * 0.5 + 0.5)
-  hat_metal.png   R: metallic (the gold lettering), G: roughness
-  hat_beauty.png  lit render, for the static page
-  hat_head.json   the head circle in the image: centre and radius, in pixels
+  hat_metal.png   R: metallic (the gold lettering, if any), G: roughness
+  (all of the hat but its tail, cut by the head)
+  tail_*.png      the same three maps for the tail alone (js/lit.js bends and bounces it)
+  hat_beauty.png  lit render (hat and tail), for the static page
+  hat_head.json   in the image, in pixels: the head circle (centre, radius), the tail's pivot
+                  (where it bends from) and the pompom (centre, radius)
 """
 import bpy, bmesh, sys, math, os, json
 from mathutils import Vector, Euler, Matrix
 
+NAME_ON_BAND = False    # the custom gold "Nattfödd" on the white band (off: the plain stock hat)
+TAIL_CUT = 0.62         # the tail layer: from the pompom to this share of the way up to the body
 FUR_ROUGHNESS = 1.0     # the white fur is fully matte and doesn't reflect (its Substance
                         # roughness map made it shiny); the gold lettering keeps the map's
                         # roughness. js/lit.js reads roughness ~1 as "no reflection".
@@ -160,9 +165,52 @@ os_ = cam_data.ortho_scale
 hx = (head_c.x - cam.location.x) / os_ * size + size / 2
 hy = size / 2 - (head_c.z - cam.location.z) / os_ * size
 hr = R / os_ * size
-with open(os.path.join(out, "hat_head.json"), "w") as f:
-    json.dump({"cx": hx, "cy": hy, "r": hr, "size": size}, f)
 print("HEAD", round(hx, 1), round(hy, 1), round(hr, 1))
+
+
+# ---------- two layers: the tail (from TAIL_CUT of the way up to the body down to the
+# pompom), which js/lit.js bends and bounces, and the rest of the hat (the body)
+band_top = max(p.z for p in pts_band)
+body_c = Vector((cx, cy, band_top))
+L = (body_c - pom_c).length
+vco = [upright @ v.co for v in hat.data.vertices]
+is_tail = [i in pompom or (i not in band and (vco[i] - pom_c).length < TAIL_CUT * L) for i in range(len(vco))]
+tail_faces = {p.index for p in hat.data.polygons if sum(is_tail[v] for v in p.vertices) * 2 > len(p.vertices)}
+joint = [vco[i] for i in range(len(vco)) if is_tail[i] and i not in pompom
+         and TAIL_CUT * L * 0.88 < (vco[i] - pom_c).length]
+pivot = sum(joint, Vector()) / len(joint)          # where the tail bends from
+
+
+def split(keep_tail):
+    """A copy of the hat with only the tail's faces, or only the rest."""
+    bm = bmesh.new()
+    bm.from_mesh(hat.data)
+    bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if (f.index in tail_faces) != keep_tail], context="FACES")
+    me = hat.data.copy()
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new("tail" if keep_tail else "body", me)
+    scene.collection.objects.link(o)
+    o.matrix_world = tilt.to_4x4()
+    return o
+
+
+body, tail_obj = split(False), split(True)
+scene.collection.objects.unlink(hat)
+
+
+def to_image(p_upright):
+    q = tilt @ p_upright
+    return ((q.x - cam.location.x) / os_ * size + size / 2, size / 2 - (q.z - cam.location.z) / os_ * size)
+
+
+px, py = to_image(pivot)
+qx, qy = to_image(pom_c)
+with open(os.path.join(out, "hat_head.json"), "w") as f:
+    json.dump({"cx": hx, "cy": hy, "r": hr, "size": size, "pivot": [px, py],
+               "pompom": [qx, qy], "pompom_r": pom_r / os_ * size}, f)
+print("PIVOT", round(px, 1), round(py, 1), "POMPOM", round(qx, 1), round(qy, 1))
 
 
 def image_of(mat, socket):
@@ -200,18 +248,13 @@ def rgb(nodes, value):
     return n.outputs[0]
 
 
-def set_materials(red, white):
-    for slot in hat.material_slots:
-        slot.material = red if slot.name.startswith("red") or slot.material.name.startswith("red") else white
-
-
 originals = [s.material for s in hat.material_slots]
-red_i, white_i = originals[0].name.startswith("red"), None
 
 
 def assign(red_mat, white_mat):
-    for i, orig in enumerate(originals):
-        hat.material_slots[i].material = red_mat if orig.name == "red" else white_mat
+    for o in (body, tail_obj):
+        for i, orig in enumerate(originals):
+            o.material_slots[i].material = red_mat if orig.name == "red" else white_mat
 
 
 def render(name):
@@ -220,19 +263,41 @@ def render(name):
     print("RENDERED", name)
 
 
-# ---------- albedo
-red_col = image_of("red", "Base Color")
-white_col = image_of("white", "Base Color")
-assign(emit_material("a_red", lambda n, l: tex(n, red_col).outputs["Color"]),
-       emit_material("a_white", lambda n, l: tex(n, white_col).outputs["Color"]))
-render("hat_albedo.png")
+def layer(which):
+    """Show one layer: the body (cut by the head) or the tail (cut by the body, not the
+    head: it bounces against the circle on the page); None = both, for the static render."""
+    body.hide_render = False
+    body.is_holdout = which == "tail"
+    tail_obj.hide_render = which == "body"
+    head.hide_render = which == "tail"
 
-# ---------- metal (R) and roughness (G)
+
+def passes(prefix):
+    """Colour, metal/roughness and surface-direction maps of the layer shown."""
+    scene.view_settings.view_transform = "Standard"
+    assign(emit_material("a_red", lambda n, l: tex(n, red_col).outputs["Color"]),
+           emit_material("a_white", lambda n, l: tex(n, white_col).outputs["Color"]))
+    render(f"{prefix}_albedo.png")
+    scene.view_settings.view_transform = "Raw"     # data, not colours: keep them linear
+    assign(emit_material("m_red", lambda n, l: rgb(n, (0, red_rough, 0, 1))),
+           emit_material("m_white", white_mr))
+    render(f"{prefix}_metal.png")
+    assign(emit_material("n_red", normal), emit_material("n_white", lambda n, l: normal(n, l, fur=True)))
+    render(f"{prefix}_normal.png")
+
+
+# ---------- materials: the stock red; the white band plain (the stock texture) or with the
+# custom gold name
+red_col = image_of("red", "Base Color")
+white_col = image_of("white", "Base Color") if NAME_ON_BAND else red_col   # stock covers both
+red_rough = bpy.data.materials["red"].node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value
 white_metal = image_of("white", "Metallic")
 white_rough = image_of("white", "Roughness")
 
 
 def white_mr(nodes, links):
+    if not NAME_ON_BAND:
+        return rgb(nodes, (0, FUR_ROUGHNESS, 0, 1))
     m = tex(nodes, white_metal, True)
     r = tex(nodes, white_rough, True)
     sep_m = nodes.new("ShaderNodeSeparateColor"); links.new(m.outputs["Color"], sep_m.inputs["Color"])
@@ -248,15 +313,6 @@ def white_mr(nodes, links):
     return comb.outputs["Color"]
 
 
-red_rough = bpy.data.materials["red"].node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value
-assign(emit_material("m_red", lambda n, l: rgb(n, (0, red_rough, 0, 1))),
-       emit_material("m_white", white_mr))
-# these are data, not colours: keep them linear in the file
-scene.view_settings.view_transform = "Raw"
-render("hat_metal.png")
-
-
-# ---------- normals in the camera's frame
 fur_normal = bpy.data.images.load(FUR_NORMAL, check_existing=True)
 fur_normal.colorspace_settings.name = "Non-Color"
 
@@ -285,22 +341,33 @@ def normal(nodes, links, fur=False):
     return scale.outputs["Vector"]
 
 
-assign(emit_material("n_red", normal), emit_material("n_white", lambda n, l: normal(n, l, fur=True)))
-render("hat_normal.png")
+layer("body")
+passes("hat")
+layer("tail")
+passes("tail")
 
-# ---------- plain lit render for the static page
+# ---------- plain lit render for the static page: both layers
+layer(None)
 scene.view_settings.view_transform = "Standard"
 assign(bpy.data.materials["red"], bpy.data.materials["white"])
-# the same matte fur in the lit render (in memory only: the file isn't saved)
+# matte fur, no reflection, the stock fur detail (in memory only: the file isn't saved)
 wnt = bpy.data.materials["white"].node_tree
 bsdf = wnt.nodes["Principled BSDF"]
-rough_link = next(l for l in wnt.links if l.to_socket == bsdf.inputs["Roughness"])
-metal_link = next(l for l in wnt.links if l.to_socket == bsdf.inputs["Metallic"])
-mix = wnt.nodes.new("ShaderNodeMix"); mix.data_type = "FLOAT"
-wnt.links.new(metal_link.from_socket, mix.inputs["Factor"])
-mix.inputs["A"].default_value = FUR_ROUGHNESS
-wnt.links.new(rough_link.from_socket, mix.inputs["B"])
-wnt.links.new(mix.outputs["Result"], bsdf.inputs["Roughness"])
+if NAME_ON_BAND:
+    rough_link = next(l for l in wnt.links if l.to_socket == bsdf.inputs["Roughness"])
+    metal_link = next(l for l in wnt.links if l.to_socket == bsdf.inputs["Metallic"])
+    mix = wnt.nodes.new("ShaderNodeMix"); mix.data_type = "FLOAT"
+    wnt.links.new(metal_link.from_socket, mix.inputs["Factor"])
+    mix.inputs["A"].default_value = FUR_ROUGHNESS
+    wnt.links.new(rough_link.from_socket, mix.inputs["B"])
+    wnt.links.new(mix.outputs["Result"], bsdf.inputs["Roughness"])
+else:
+    for sock in ("Base Color", "Metallic", "Roughness", "Alpha"):
+        for l in [l for l in wnt.links if l.to_socket == bsdf.inputs[sock]]:
+            wnt.links.remove(l)
+    wnt.links.new(tex(wnt.nodes, red_col).outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Metallic"].default_value = 0.0
+    bsdf.inputs["Roughness"].default_value = FUR_ROUGHNESS
 for l in [l for l in wnt.links if l.to_socket == bsdf.inputs["Specular IOR Level"]]:
     wnt.links.remove(l)                                  # (its specular map is missing anyway)
 bsdf.inputs["Specular IOR Level"].default_value = 0.0   # fur: no reflection

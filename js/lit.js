@@ -20,7 +20,12 @@
   const MAX_LIGHTS = 20;
   const BORDER = { src: "images/lit/border.png", size: 944, slice: 104, tile: 736 };
   const RING = { src: "images/lit/ring.png" };
-  const HAT = { color: "images/hat/santa-hat-color.png", shading: "images/hat/santa-hat-shading.png" };
+  const HAT = { color: "images/hat/santa-hat-color.png", shading: "images/hat/santa-hat-shading.png",
+                tailColor: "images/hat/santa-hat-tail-color.png", tailShading: "images/hat/santa-hat-tail-shading.png" };
+  // The tail (scripts/make_santa_hat.py prints these): its pivot (share of the image's width,
+  // height), how far from it the bend is full (share of width), and the turn at which the
+  // pompom rests just touching the avatar's circle (degrees).
+  const HAT_TAIL = { x: 0.1818, y: 0.6135, reach: 0.1459, rest: 3.27 };
   const SKY_MASK = "images/lit/sky-mask.png";
 
   // Colours in sRGB 0..1
@@ -249,6 +254,10 @@
   out vec4 outColor;
   uniform sampler2D uTex;
   uniform sampler2D uTex2;         // uMode 3: R, G: surface direction x, y; B: metallic; A: roughness
+  uniform vec4 uImg;               // uMode 3: where the image is (device px; the quad can be bigger)
+  uniform vec4 uBend;              // uMode 3, the tail: pivot (x, y, device px from the image's
+                                   // corner), turn (radians, > 0 away from the circle), reach
+                                   // (px from the pivot at which the turn is full); w 0 = none
   uniform int uMode;              // 0 = border (9-slice), 1 = ring, 2 = decal (whole texture),
                                   // 3 = an object rendered in Blender (the Santa hat)
   uniform vec4 uRect;             // device px
@@ -320,6 +329,19 @@
     } else {
       uv = vLocal / uRect.zw; du = vec2(1.0 / uRect.z, 0.0); dv = vec2(0.0, 1.0 / uRect.w);
     }
+    // the hat's tail bends round its pivot: more the further from it, fully by the pompom
+    float turn = 0.0;
+    if (uMode == 3) {
+      vec2 pimg = uRect.xy + vLocal - uImg.xy;
+      if (uBend.w > 0.0) {
+        vec2 d = pimg - uBend.xy;
+        turn = uBend.z * smoothstep(0.0, uBend.w, length(d));
+        float c = cos(turn), sn = sin(turn);
+        pimg = uBend.xy + vec2(d.x * c + d.y * sn, -d.x * sn + d.y * c);   // turned back by -turn
+      }
+      uv = pimg / uImg.zw; du = vec2(1.0 / uImg.z, 0.0); dv = vec2(0.0, 1.0 / uImg.w);
+      if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) discard;
+    }
     // mipmapped masks (ring, decals): lean a little towards the sharper level, so small
     // runes stay crisp instead of averaged soft
     float bias = uMode == 0 ? 0.0 : -0.6;
@@ -355,6 +377,7 @@
       vec4 sh = texture(uTex2, uv, bias);
       vec2 nxy = sh.rg * 2.0 - 1.0;
       n = normalize(vec3(nxy.x, -nxy.y, sqrt(max(0.0, 1.0 - dot(nxy, nxy)))));   // page y is down
+      n.xy = vec2(n.x * cos(turn) - n.y * sin(turn), n.x * sin(turn) + n.y * cos(turn));  // with the tail
       vec3 alb = mix(vec3(dot(m.rgb, vec3(0.299, 0.587, 0.114))), m.rgb, 0.82);
       metal = sh.b;
       rough = max(sh.a, 0.35);
@@ -1008,7 +1031,8 @@
   // =====================================================================================
   // Drawing
   // =====================================================================================
-  let texBorder, texRing, texHat = null, texHatShading = null, clock = null, clockAt = -1e9;
+  let texBorder, texRing, texHat = null, texHatShading = null, texTail = null, texTailShading = null;
+  let clock = null, clockAt = -1e9;
 
   // Intro: the page starts as plain, fully lit daylight (like the static version) and the
   // whole scene, background and the frame's lights together, eases into the current time of
@@ -1397,17 +1421,41 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     document.documentElement.classList.toggle("lit-hat", on);
     if (!on) return;
     const r = img.getBoundingClientRect();
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, texHatShading);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, texHat);
+    const box = [r.left * dpr, r.top * dpr, r.width * dpr, r.height * dpr];
     gl.uniform1i(U.uTex, 0);
     gl.uniform1i(U.uTex2, 1);
     gl.uniform1i(U.uMode, 3);
-    gl.uniform4f(U.uRect, r.left * dpr, r.top * dpr, r.width * dpr, r.height * dpr);
+    gl.uniform4fv(U.uImg, box);
     if (scissor) { gl.enable(gl.SCISSOR_TEST); gl.scissor(...scissor); }
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    const layer = (color, shading, rect, bend) => {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, shading);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, color);
+      gl.uniform4fv(U.uRect, rect);
+      gl.uniform4fv(U.uBend, bend);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    };
+    layer(texHat, texHatShading, box, [0, 0, 0, 0]);
+    if (texTail) {
+      // drawn on a bigger quad, so the swinging tail isn't cut off at the image's edges
+      const m = box[2] * 0.3;
+      layer(texTail, texTailShading, [box[0] - m, box[1] - m, box[2] + 2 * m, box[3] + 2 * m],
+            [HAT_TAIL.x * box[2], HAT_TAIL.y * box[3], (HAT_TAIL.rest + tailSwing()) * Math.PI / 180,
+             HAT_TAIL.reach * box[2]]);
+    }
     gl.disable(gl.SCISSOR_TEST);
+  }
+
+  // The tail's swing, a fixed loop timed to the background video (a 4 s loop of trees in the
+  // wind), so it moves with them: out and back against the avatar's circle, a bounce off it,
+  // a smaller one, then still. Degrees, > 0 away from the circle.
+  function tailSwing() {
+    const T = video && video.duration > 0 && isFinite(video.duration) ? video.duration : 4.033;
+    const now = video && !video.paused && video.readyState >= 2 ? video.currentTime : performance.now() / 1000;
+    const s = (now % T) / T, A = 9;
+    const arc = (a, b, amp) => (s >= a && s < b ? amp * Math.sin(Math.PI * (s - a) / (b - a)) : 0);
+    return arc(0, 0.55, A) + arc(0.55, 0.75, A * 0.3) + arc(0.75, 0.87, A * 0.08);
   }
 
   // Phone tilt shifts the banner a little inside its frame (the frame crops it, so it is
@@ -1572,8 +1620,10 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     texBorder = newTexture(gl, b);   // no mipmaps: its 9-slice repeats would show seams
     texRing = newTexture(gl, r, gl.LINEAR, true);
     // the hat: not needed to start; drawn once both have loaded
-    Promise.all([loadImage(HAT.color), loadImage(HAT.shading)]).then(([c, s]) => {
+    Promise.all([HAT.color, HAT.shading, HAT.tailColor, HAT.tailShading].map(loadImage)).then(([c, s, tc, ts]) => {
       texHatShading = newTexture(gl, s, gl.LINEAR, true);
+      texTail = newTexture(gl, tc, gl.LINEAR, true);
+      texTailShading = newTexture(gl, ts, gl.LINEAR, true);
       texHat = newTexture(gl, c, gl.LINEAR, true);
     }).catch(() => {});
     document.body.append(canvas, guides);
