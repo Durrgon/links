@@ -416,10 +416,10 @@
         vec3 paintCol = vec3(0.85);
         float rim = 0.0, pe = 0.0;          // pe: portrait, 0 at the centre, 1 at the edge
         if (uOrnStyle == 5) {
-          // the picture wrapped over the whole ball's front: even in angle on the ball, so on
-          // screen it bulges in the middle and squeezes towards the edge
+          // the picture wrapped round the ball's front, all of it showing: even in angle on the
+          // ball, so on screen it bulges in the middle and squeezes towards its edge
           vec3 ax = vec3(0.0, 0.0, 1.0), rt = vec3(1.0, 0.0, 0.0);
-          float th = acos(clamp(dot(n, ax), -1.0, 1.0)), tmax = 1.5708;  // to the ball's edge
+          float th = acos(clamp(dot(n, ax), -1.0, 1.0)), tmax = 1.0;     // ~57 degrees
           vec2 lc = vec2(dot(n, rt), n.y);
           vec2 d = length(lc) > 1e-5 ? normalize(lc) : vec2(0.0);
           vec2 luv = 0.5 + d * (th / tmax) * 0.5;
@@ -427,7 +427,7 @@
           pe = e;
           float aaE = px * 2.0;
           paint = 1.0;
-          paintCol = texture(uTex, luv).rgb;
+          paintCol = texture(uTex, clamp(luv, 0.0, 1.0)).rgb;
           a = 1.0;
         }
         vec3 metalCol = mix(base, vec3(0.95, 0.93, 0.9), paint);
@@ -443,8 +443,8 @@
           metalCol = mix(metalCol, ov, k);
           metal = mix(metal, 1.0, k);
           diff = mix(diff, base * 0.18, k);
-          // towards the edge the ball's own colour takes over, opaque at the rim
-          float edge = smoothstep(0.4, 0.97, pe);
+          // round the picture, the ball's own colour
+          float edge = smoothstep(0.82, 1.0, pe);   // just the picture's own edge, then the ball
           metalCol = mix(metalCol, base, edge);
           metal = mix(metal, 1.0, edge);
           diff = mix(diff, base * 0.18, edge);
