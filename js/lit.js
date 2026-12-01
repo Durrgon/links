@@ -1796,6 +1796,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
   // =====================================================================================
   // Control panel
   // =====================================================================================
+  const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/.test(location.hostname) || location.protocol === "file:";
   function panel() {
     if (window.seasons) { settings.season = window.seasons.state.season; settings.hat = window.seasons.state.hat; }
     const p = document.createElement("div");
@@ -1856,11 +1857,12 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
         (window.seasons ? toggles(toggle("Santa hat", "hat")) : "") +
         range("Hat light", "hatLight", 0, 2.5, 0.05) +
         select("Ornament", settings.ornament, ORNAMENTS, "ornament") +
-        `<div class="lit-buttons"><button type="button" data-orn="-1">◀ Prev style</button>` +
-        `<button type="button" data-orn="1">Next style ▶</button>` +
-        `<button type="button" data-orn-copy>Copy defaults</button>` +
-        `<button type="button" data-orn-reset>Reset style</button></div>` +
-        `<small data-orn-note>Changes below are saved for the style shown.</small>` +
+        // the per-style tuning tool: only when running locally (the values go into the code)
+        (LOCAL ? `<div class="lit-buttons lit-orn-tools"><button type="button" data-orn="-1">◀ Prev style</button>` +
+          `<button type="button" data-orn="1">Next style ▶</button>` +
+          `<button type="button" data-orn-copy>Copy defaults</button>` +
+          `<button type="button" data-orn-reset>Reset style</button>` +
+          `<small data-orn-note>Changes below are saved for the style shown.</small></div>` : "") +
         select("Ornament colour", settings.ornamentColor, Object.keys(ORNAMENT_COLORS), "ornamentColor") +
         range("Ornament opacity", "ornamentOpacity", 0, 1.2, 0.02) +
         range("Hanger tilt°", "ornamentHang", -90, 90, 1) +
@@ -1921,7 +1923,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       }
     }
     const ornNote = p.querySelector("[data-orn-note]");
-    const note = text => { ornNote.textContent = text; };
+    const note = text => { if (ornNote) ornNote.textContent = text; };
     p.addEventListener("click", e => {
       const step = e.target.closest("[data-orn]");
       if (step) {
@@ -1981,6 +1983,10 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       .lit-panel input[type=range] { width: 100% }
       .lit-toggles, .lit-buttons { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center }
       .lit-toggle { display: inline-flex; gap: 4px; align-items: center }
+      .lit-orn-tools { gap: 6px; margin: 4px 0 6px; padding: 8px; border-radius: 6px;
+        background: rgba(255, 255, 255, .05) }
+      .lit-orn-tools button { padding: 4px 8px }
+      .lit-orn-tools small { flex-basis: 100% }
       .lit-buttons a { color: #9ab4ff; margin-left: auto }
       html.lit { touch-action: manipulation }   /* quick taps don't double-tap zoom; pinch still works */
       html.lit .avatar-ring { visibility: hidden }
