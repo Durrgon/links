@@ -1342,10 +1342,16 @@
     snapWanted = false;
     try {
       if (!on) { localStorage.removeItem("lit-last-bg"); return; }
+      // up to 1600 px across (sharp enough on most screens): WebP where the browser can
+      // write it (about half the size), JPEG otherwise
       const c = document.createElement("canvas");
-      c.width = 720; c.height = Math.round(720 * bg.height / bg.width);
-      c.getContext("2d").drawImage(bg, 0, 0, c.width, c.height);
-      localStorage.setItem("lit-last-bg", c.toDataURL("image/jpeg", 0.72));
+      c.width = Math.min(bg.width, 1600); c.height = Math.round(c.width * bg.height / bg.width);
+      const ctx = c.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(bg, 0, 0, c.width, c.height);
+      let url = c.toDataURL("image/webp", 0.82);
+      if (!url.startsWith("data:image/webp")) url = c.toDataURL("image/jpeg", 0.85);
+      localStorage.setItem("lit-last-bg", url);
     } catch (e) {}
   }
   addEventListener("pagehide", saveScene);
