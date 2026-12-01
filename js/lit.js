@@ -56,7 +56,6 @@
     ballRadius: 300,           // phone tilt: radius of the ball's pool of light, CSS px
     ballRange: 25,             // phone tilt: degrees of tilt that take the ball to an edge
     goldButtons: true,         // a gold edge line around each link button
-    hatStyle: "realistic",     // the Santa hat: realistic | cel (flat bands, inked outline; #celhat)
     ringEdge: true,            // the profile: no stone ring, a gold line along the header's
                                //   foot that circles the avatar (off: the lit stone ring)
     goldTitle: true,           // a gold line traced around the rune heading
@@ -83,7 +82,6 @@
   };
   if (window.route && window.route.flags.has("goldedges")) settings.goldEdges = true;   // #goldedges
   if (window.route && window.route.flags.has("stonering")) settings.ringEdge = false;   // #stonering
-  if (window.route && window.route.flags.has("celhat")) settings.hatStyle = "cel";        // #celhat
   const aim = { x: null, y: null };          // null = the card's centre
   const pinned = { x: null, y: null };       // null = brightest spot of the video
 
@@ -275,7 +273,6 @@
   uniform float uSparkle;          // strength of the glints on the metal
   uniform vec4 uGlint;             // cell size (CSS px), chance threshold, sharpness, gain
   uniform float uGoldEdges;        // 1: the band's edge lines (texture B) are raised gold
-  uniform float uCel;              // uMode 3: 1 = cel-shaded (flat bands, inked outline)
   uniform float uDecal;            // > 0: a decal (gold drawn from a page element): all metal,
                                    //   less sparkle; above 1, a faint glow so text stays readable
   uniform vec3 uView;              // direction to the viewer, in the card's own frame
@@ -353,30 +350,12 @@
     // An object rendered in Blender (the Santa hat): its colour (uTex, slightly
     // desaturated), and from uTex2 the direction its surface faces, its metal (the gold
     // lettering) and roughness, lit by the same lights as the frame.
-    vec3 alb = m.rgb;
-    float ink = 0.0;
     if (uMode == 3) {
-      // cel: the surface's direction and colour taken from blurrier mip levels, so the fur's
-      // bumps and the texture's grain flatten out (the gold lettering stays sharp)
-      float soften = uCel * 3.0;
-      vec4 sh = texture(uTex2, uv, bias + soften);
-      vec4 shSharp = texture(uTex2, uv, bias);
+      vec4 sh = texture(uTex2, uv, bias);
       vec2 nxy = sh.rg * 2.0 - 1.0;
       n = normalize(vec3(nxy.x, -nxy.y, sqrt(max(0.0, 1.0 - dot(nxy, nxy)))));   // page y is down
-      alb = mix(texture(uTex, uv, bias + soften).rgb / max(texture(uTex, uv, bias + soften).a, 0.05), m.rgb,
-                max(1.0 - uCel, shSharp.b));
-      alb = mix(vec3(dot(alb, vec3(0.299, 0.587, 0.114))), alb, 0.82);
-      if (uCel > 0.0) {
-        // ink: the silhouette (coverage falls off nearby) and where the colours change
-        vec2 px = 2.5 * uDpr / uRect.zw;                 // ~2.5 CSS px
-        float aMin = min(min(texture(uTex, uv + vec2(px.x, 0.0)).a, texture(uTex, uv - vec2(px.x, 0.0)).a),
-                         min(texture(uTex, uv + vec2(0.0, px.y)).a, texture(uTex, uv - vec2(0.0, px.y)).a));
-        float lum0 = dot(texture(uTex, uv, 1.5).rgb, vec3(0.3, 0.59, 0.11));
-        float edgeCol = abs(dot(texture(uTex, uv + vec2(px.x, 0.0), 1.5).rgb, vec3(0.3, 0.59, 0.11)) - lum0)
-                      + abs(dot(texture(uTex, uv + vec2(0.0, px.y), 1.5).rgb, vec3(0.3, 0.59, 0.11)) - lum0);
-        ink = max(smoothstep(0.9, 0.3, aMin), smoothstep(0.18, 0.4, edgeCol)) * (1.0 - shSharp.b);
-      }
-      metal = shSharp.b;
+      vec3 alb = mix(vec3(dot(m.rgb, vec3(0.299, 0.587, 0.114))), m.rgb, 0.82);
+      metal = sh.b;
       rough = max(sh.a, 0.35);
       diffCol = alb * (1.0 - metal) * 0.68;
       specCol = mix(vec3(0.03), alb * 1.15, metal);
@@ -402,7 +381,6 @@
     // Fill light, plus a stand-in for the sky the metal reflects (Blender used an HDRI):
     // bright where the surface faces the viewer, a little darker on the bevels.
     vec3 col = uAmbient * diffCol + uEnv * specCol * mix(0.45, 1.0, pow(n.z, 4.0));
-    vec3 lightSum = uAmbient;            // all the light reaching here, whichever way it faces
     for (int i = 0; i < ${MAX_LIGHTS}; i++) {
       if (i >= uLightCount) break;
       vec3 L = uLightPos[i] - pos;
@@ -411,7 +389,6 @@
       float spot = uLightCone[i].x < -1.0 ? 1.0
                  : smoothstep(uLightCone[i].x, uLightCone[i].y, dot(-L, uLightDir[i]));
       if (spot <= 0.0) continue;
-      lightSum += spot * uLightCol[i];
       float ndl = max(dot(n, L), 0.0);
       float wrap = max((dot(n, L) + 0.45) / 1.45, 0.0);   // diffuse wraps a little past the shadow line
       vec3 h = normalize(L + v);
@@ -426,18 +403,6 @@
       }
     }
     col += mix(runeStone, uMetal, uRuneMet) * max(0.0, uDecal - 1.0) * (0.6 + 0.4 * n.z);   // decal glow
-    if (uMode == 3 && uCel > 0.0) {
-      // three flat bands of brightness (the light's colour kept), then the ink
-      // how lit this pixel is against all the light that reaches it (0..1), in three steps
-      float lum = dot(col, vec3(0.299, 0.587, 0.114));
-      vec3 full = alb * lightSum * 0.75;
-      float fullLum = max(dot(full, vec3(0.299, 0.587, 0.114)), 1e-4);
-      float r = lum / fullLum;
-      float band = mix(0.62, mix(0.85, 1.0, smoothstep(0.66, 0.72, r)), smoothstep(0.34, 0.40, r));
-      vec3 flat_ = full * band;
-      col = metal > 0.35 ? col : flat_;                // the gold keeps its real shine
-      col *= 1.0 - 0.8 * ink;
-    }
     col = col / (1.0 + col * 0.45);      // soft tone curve so highlights don't clip hard
     outColor = vec4(col * m.a, m.a);
   }`;
@@ -1422,7 +1387,6 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     gl.uniform1i(U.uTex, 0);
     gl.uniform1i(U.uTex2, 1);
     gl.uniform1i(U.uMode, 3);
-    gl.uniform1f(U.uCel, settings.hatStyle === "cel" ? 1 : 0);
     gl.uniform4f(U.uRect, r.left * dpr, r.top * dpr, r.width * dpr, r.height * dpr);
     if (scissor) { gl.enable(gl.SCISSOR_TEST); gl.scissor(...scissor); }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -1488,7 +1452,6 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       `${toggle("Profile: gold edge only", "ringEdge")}` +
       `${toggle("Banner parallax", "parallax")}` +
       `${toggle("Cursor light", "cursor")}${toggle("Phone tilt", "motion")}${toggle("Show ball", "showBall")}${toggle("Camera (experimental)", "camera")}${window.seasons ? toggle("Santa hat", "hat") : ""}${toggle("Guides", "guides")}${toggle("WASD tilt", "tilt")}</div>` +
-      select("Hat style", settings.hatStyle, ["realistic", "cel"], "hatStyle") +
       select("Ring runes", settings.ring.metal, MATERIALS, "ring.metal") +
       select("Ring stone", settings.ring.stone, MATERIALS, "ring.stone") +
       select("Border runes", settings.border.metal, MATERIALS, "border.metal") +
