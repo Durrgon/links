@@ -1,16 +1,5 @@
-// Seasonal touches, on every route (js/router.js loads it):
-//   winter: soft, blurry snow drifting slowly behind the card;
-//   fall:   now and then a few red/orange leaves blow across behind the card;
-//   hat:    a Santa hat on the avatar, on by itself in December (rendered in Blender; see
-//           scripts/make_santa_hat.py; js/lit.js draws it lit where this image is).
-// Winter is on by default for now; the lighting panel (js/lit.js, "Season" and
-// "Santa hat") switches them, and so do the flags #fall, #nosnow, #hat and #nohat.
-// window.seasons.set({ season, hat }) changes them; window.seasons.state reads them.
-// Both sit inside the background layer (.--site-bg), behind the card. Snow is three
-// tiles of flakes (far, mid, near) made once from a fixed seed, so it is the same pattern
-// on every visit, and moved by CSS animations (falling, swaying), so the browser's
-// compositor does the work: no drawing per frame. Leaves are drawn on a canvas, only while
-// fall is on. With reduced motion, snow stands still and leaves are off.
+// Snow (winter), blowing leaves (fall) and the Santa hat (December).
+// Flags: #fall, #nosnow, #hat, #nohat.
 (() => {
   "use strict";
   const flags = window.route ? window.route.flags : new Set();
@@ -22,10 +11,7 @@
   const rand = (a, b) => a + Math.random() * (b - a);
   const pick = list => list[Math.floor(Math.random() * list.length)];
 
-  // =====================================================================================
-  // Santa hat: fixed above everything (the lit ring is drawn on a canvas over the page),
-  // following the avatar every frame, since on phones the card scrolls.
-  // =====================================================================================
+  // --- Santa hat ---
   const hat = document.createElement("img");
   hat.src = "images/santa-hat.webp";
   hat.className = "santa-hat";
@@ -35,17 +21,14 @@
   hat.style.cssText = "position:fixed;left:0;top:0;pointer-events:none;z-index:12;display:none;" +
     "filter:saturate(.8) drop-shadow(0 2px 2px rgba(0,0,0,.45));transform-origin:0 0";
   let frameEl = null, hatKey = "";
-  // where the head the hat was rendered on is in its image (scripts/make_santa_hat.py prints
-  // these): centre as a share of the image's width and height, radius as a share of its
-  // width. The hat is placed so that circle is the avatar's circle.
+  // The head's place in the hat image (from make_santa_hat.py).
   const HAT_HEAD = { x: 0.7453, y: 1.1664, r: 0.5358 };
   const HAT_ASPECT = 440 / 350;
   function placeHat() {
     const on = state.hat && frameEl && !document.documentElement.classList.contains("loading");
     hat.style.display = on ? "block" : "none";
     if (!on) return;
-    // the avatar's circle, from its frame (css/main.css: 74.35% of the frame, centred), so
-    // the hat doesn't follow the picture when js/easter-egg.js shakes it
+    // Use the frame, so the hat ignores the easter egg shake.
     const r = frameEl.getBoundingClientRect();
     const radius = r.width * 0.7435 / 2, cx = r.left + r.width / 2, cy = r.top + r.height / 2;
     const w = radius / HAT_HEAD.r, h = w / HAT_ASPECT;
@@ -57,9 +40,7 @@
     hat.style.transform = `translate(${x}px, ${y}px)`;
   }
 
-  // =====================================================================================
-  // Snow and leaves
-  // =====================================================================================
+  // --- Snow and leaves ---
   const canvas = document.createElement("canvas");
   canvas.setAttribute("aria-hidden", "true");
   canvas.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:3;" +
@@ -68,7 +49,7 @@
   let W = 0, H = 0, last = 0, drawn = true;
   const SCALE = 0.5;               // drawn at half resolution: cheaper, and softer anyway
 
-  // Snow. A small seeded random generator, so the flakes land in the same places every time.
+  // Seeded random, so the flakes are the same every visit.
   function seeded(seed) {
     return () => {
       seed = (seed + 0x6d2b79f5) | 0;
@@ -77,8 +58,7 @@
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   }
-  // far to near: tile size (CSS px), flakes per tile, radius and opacity ranges, softness,
-  // fall speed (px/s), sway (px, s), and how much phone tilt shifts it
+  // Far to near.
   const SNOW = [
     { tile: 420, n: 36, r: [2, 3.6], a: [0.35, 0.6], soft: 0.55, speed: 16, sway: [8, 7], tilt: 4 },
     { tile: 560, n: 20, r: [4.5, 7], a: [0.45, 0.75], soft: 0.65, speed: 27, sway: [14, 9], tilt: 9 },
@@ -92,7 +72,7 @@
       const fx = rnd() * T, fy = rnd() * T;
       const r = layer.r[0] + rnd() * (layer.r[1] - layer.r[0]);
       const a = layer.a[0] + rnd() * (layer.a[1] - layer.a[0]);
-      // drawn again across the tile's edges, so it repeats without seams
+      // Repeat across the edges, so tiles have no seams.
       for (const ox of [-T, 0, T]) for (const oy of [-T, 0, T]) {
         const cx = fx + ox, cy = fy + oy;
         if (cx < -r || cx > T + r || cy < -r || cy > T + r) continue;
@@ -134,7 +114,7 @@
     @keyframes snow-fall { from { transform: translateY(0) } to { transform: translateY(var(--tile)) } }
     @keyframes snow-sway { from { transform: translateX(calc(-1 * var(--sway))) } to { transform: translateX(var(--sway)) } }
     @media (prefers-reduced-motion: reduce) { .--site-bg [style*="snow-"] { animation: none !important } }`;
-  // phone tilt (js/lit.js shares its joystick as window.litMotion): nearer layers shift more
+  // Phone tilt: nearer layers shift more.
   function tiltSnow() {
     const m = window.litMotion, on = m && m.active;
     for (const l of snowLayers) {
@@ -143,7 +123,7 @@
     }
   }
 
-  // leaves: a few shapes, drawn once per colour
+  // Leaf shapes, drawn once per colour.
   const LEAF_COLOURS = ["#d8402a", "#ec5a22", "#f47a24", "#f6a12e", "#c4471f", "#e2662a"];
   const SHAPES = {
     maple(c) {   // five lobes
@@ -217,7 +197,7 @@
     nextGust = now + rand(8000, 25000);
   }
 
-  // phone tilt (js/lit.js shares its joystick as window.litMotion): nearer things shift more
+  // Phone tilt: nearer leaves shift more.
   const tiltShift = z => {
     const m = window.litMotion;
     return m && m.active ? [m.x * 14 * z, m.y * 10 * z] : [0, 0];
@@ -285,7 +265,7 @@
     frameEl = document.querySelector(".avatar-frame");
     const bg = document.querySelector(".--site-bg");
     if (bg) bg.append(snow, canvas);
-    // only once the background is showing: never snow over a blank screen
+    // Wait for the background.
     Promise.resolve(window.bgReady).then(() => { snow.style.opacity = canvas.style.opacity = "1"; });
     document.head.append(snowStyle);
     document.body.append(hat);

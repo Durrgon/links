@@ -1,18 +1,5 @@
 """Pack the Santa hat's Blender renders into the images the site uses.
 
-Renders come from scripts/render_santa_hat_blender.py (run on the rig .blend, see its
-docstring). This crops them all to the same box round the hat, scales them down and writes:
-  images/hat/santa-hat-color.png         the hat but its tail: RGB colour, A coverage
-  images/hat/santa-hat-shading.png       R, G: the surface's direction (x, y; js/lit.js
-                                         rebuilds z), B: metallic, A: roughness
-  images/hat/santa-hat-tail-color.png    the same two for the tail alone, which js/lit.js
-  images/hat/santa-hat-tail-shading.png  bends and bounces against the avatar's circle
-  images/santa-hat.webp                  the plain lit render (hat and tail), for the static
-                                         page and until the live lighting has started
-and prints the numbers js/seasons.js and js/lit.js need: where the head circle the renders
-were cut by is (lined up with the avatar's circle), and for the tail where it bends from and
-how far it has to swing out for the pompom to rest just touching the circle.
-
 Usage: python scripts/make_santa_hat.py <render_dir> [width]
 """
 import json
@@ -35,7 +22,7 @@ hat = {k: load(f"hat_{k}.png") for k in ("albedo", "normal", "metal")}
 tail = {k: load(f"tail_{k}.png") for k in ("albedo", "normal", "metal")}
 beauty = load("hat_beauty.png")
 
-# one crop box round both layers, with a few pixels to spare
+# One crop box for both layers.
 boxes = [hat["albedo"].getbbox(), tail["albedo"].getbbox()]
 pad = 6
 W, H = beauty.size
@@ -73,7 +60,7 @@ files += pack(tail, "santa-hat-tail-color.png", "santa-hat-tail-shading.png")
 shrink(beauty).save(ROOT / "images" / "santa-hat.webp", quality=90, method=6)
 files.append(ROOT / "images" / "santa-hat.webp")
 
-# ---------- numbers, in the output image's pixels
+# Positions, in output pixels.
 j = json.load(open(src / "hat_head.json"))
 img = lambda p: ((p[0] - box[0]) * k, (p[1] - box[1]) * k)
 hx, hy = img((j["cx"], j["cy"]))
@@ -84,8 +71,7 @@ qr = j["pompom_r"] * k * 0.92        # the fluff's tips can go a little over the
 
 
 def gap(theta):
-    """How far the pompom is from the circle with the tail turned by theta (radians; screen
-    coordinates, y down; > 0 swings it away from the circle, as in js/lit.js)."""
+    """How far the pompom is from the circle with the tail turned by theta (radians."""
     dx, dy = qx - px, qy - py
     x = px + dx * math.cos(theta) - dy * math.sin(theta)
     y = py + dx * math.sin(theta) + dy * math.cos(theta)

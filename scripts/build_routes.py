@@ -1,11 +1,5 @@
 """Generate a folder per route from index.html, so each route has a real URL.
 
-GitHub Pages only serves files, so /links/lit/ needs lit/index.html. Each one is a copy
-of index.html with, right after <head>:
-    <base href="../">                  every relative path (css/, images/, js/) still works
-    <meta name="route" content="lit">  js/router.js picks the route from this
-Without JavaScript the copies are just the static page.
-
 Run after editing index.html:   python scripts/build_routes.py
 Check they are up to date:      python scripts/build_routes.py --check   (exit 1 if not)
 """

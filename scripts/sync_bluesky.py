@@ -1,9 +1,5 @@
 """Copy the Bluesky avatar and header into images/ so the site matches the profile.
 
-Writes, from the header:  images/banner.webp, images/og-image.jpg
-       from the avatar:   images/avatar.webp, images/favicon.png, images/apple-touch-icon.png
-Skips the work when images/bluesky.json already names the same two images.
-
 Usage: python scripts/sync_bluesky.py [--force]    (needs Pillow)
 """
 import io
@@ -48,7 +44,7 @@ def main() -> int:
         print("Profile has no avatar or no header; leaving images alone.")
         return 1
 
-    # The last path segment is the image's content id: it changes only when the image does.
+    # This id only changes when the image does.
     state = {"avatar": avatar_url.rsplit("/", 1)[-1], "banner": banner_url.rsplit("/", 1)[-1]}
     if "--force" not in sys.argv and STATE.exists() and json.loads(STATE.read_text()) == state:
         print("Bluesky images unchanged.")

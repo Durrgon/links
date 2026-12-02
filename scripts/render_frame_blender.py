@@ -1,18 +1,7 @@
 """Render the avatar frame in Blender, lit, from the masks in art/frame-masks/.
 
-Builds a flat plane whose material is stacked from the masks the way fill layers
-would be in Substance Painter: textured stone, carved (sunken) outlines, and runes
-in metal or paint, raised or sunk. A top-down orthographic camera with a sun lamp
-and one of Blender's built-in HDRIs (for metal reflections) renders a PNG with a
-transparent background, framed exactly like images/avatar-frame*.svg, so it uses
-the same CSS sizes.
-
 Make the masks first:   python scripts/make_avatar_frame.py --masks
-Then, from the repo root:
     "G:/SteamLibrary/steamapps/common/Blender/blender.exe" -b -P scripts/render_frame_blender.py -- [options]
-(written for Blender 5.3, the Steam version)
-
-Options (all optional):
     --variant plain|head|border   which frame (default plain); border = scripts/make_rune_border.py --masks
     --runes gold|silver|bronze|copper|iron|red   rune material (default gold)
     --rune-height 1.0             raised runes > 0, carved-in runes < 0
@@ -118,16 +107,14 @@ def build_material(args):
     get = lambda name, y: mask(nodes, links, uv, os.path.join(masks, f"{args.variant}-{name}.png"), -1100, y)
     shape, lines, runes = get("shape", 400), get("lines", 0), get("runes", -400)
     if args.gold_edges:
-        # <variant>-edges.png (the band's edge lines without the grooves round the runes); the
-        # ring and serpent have no rune grooves, so their lines mask is all edges
+        # The ring and serpent have no edges mask; use their lines mask.
         name = "edges" if os.path.exists(os.path.join(masks, f"{args.variant}-edges.png")) else "lines"
         edges = get(name, 800)
         runes = math_node(nodes, links, "MAXIMUM", runes, edges, -950, -500)          # edges are metal
         lines = math_node(nodes, links, "MULTIPLY", lines,
                           math_node(nodes, links, "SUBTRACT", 1.0, edges, -950, 650), -850, 600)   # not grooves
 
-    # Stone: two-tone grain, plus a little of it as surface relief. A <variant>-grain.png
-    # (the border has one, stitched so its repeats join up) replaces Blender's noise.
+    # Two-tone stone grain; a grain mask replaces the noise.
     grain_map = os.path.join(masks, f"{args.variant}-grain.png")
     if os.path.exists(grain_map):
         grain = mask(nodes, links, uv, grain_map, -1100, 800)
@@ -146,7 +133,7 @@ def build_material(args):
     ramp.color_ramp.elements[0].color, ramp.color_ramp.elements[1].color = (*dark, 1), (*light, 1)
     links.new(grain, ramp.inputs["Fac"])
 
-    # Height: stone grain, carved lines sunk in, runes raised (or sunk).
+    # Height from grain, lines and runes.
     h = math_node(nodes, links, "MULTIPLY", grain, 0.15, -600, 300)
     h = math_node(nodes, links, "SUBTRACT", h, math_node(nodes, links, "MULTIPLY", lines, 0.7, -800, 100), -450, 250)
     h = math_node(nodes, links, "ADD", h, math_node(nodes, links, "MULTIPLY", runes, args.rune_height, -800, -300), -300, 200)
@@ -221,8 +208,7 @@ def main():
     sun_data.angle = math.radians(3)
     sun = bpy.data.objects.new("sun", sun_data)
     az, el = math.radians(args.sun_azimuth), math.radians(args.sun_elevation)
-    # a sun shines down its local -Z; tilt by (90 - elevation) about Y, then turn to the azimuth,
-    # so the light comes from (azimuth, elevation) toward the ring
+    # Aim the sun from (azimuth, elevation).
     sun.rotation_euler = (0, math.pi / 2 - el, az)
     scene.collection.objects.link(sun)
 

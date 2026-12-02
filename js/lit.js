@@ -1,20 +1,5 @@
-// Live-lit avatar ring and rune border. js/router.js loads it for the site itself (/links/)
-// and the older /lit/ route; /static/ is the plain page.
-//
-// A WebGL2 canvas over the page draws the ring and the card's rune border from packed
-// masks (images/lit/*.png: R runes, G carved lines, A shape; see scripts/make_lit_maps.py)
-// and lights them per pixel: height from the masks plus stone grain, normals from the
-// height, diffuse + specular from a list of lights (point lights or spotlights). The static
-// images stay underneath as the fallback and are only hidden once this has started.
-//
-// Lights ("video" mode), by default placed in front of the screen as if lighting the card
-// from the viewer's side, tilted towards where they are in the scene ("Light from").
-// Key lights are the two brightest, well-separated spots of the
-// background video, as spotlights aimed at one point (the card's centre, or Shift+click);
-// a 4 x 3 grid of softer fill lights comes from the rest of the frame. Alt+click pins a
-// key light's source. "Guides" draws their lines. Night mode keys the sky out of the
-// video (images/lit/sky-mask.png; the camera doesn't move), replaces it with a night sky
-// and a moon, darkens the scene, and makes the moon the key light.
+// Live-lit avatar ring and rune border, drawn with WebGL2 over the page.
+// The static images stay underneath as the fallback.
 (() => {
   "use strict";
   const MAX_LIGHTS = 20;
@@ -22,13 +7,11 @@
   const RING = { src: "images/lit/ring.png" };
   const HAT = { color: "images/hat/santa-hat-color.png", shading: "images/hat/santa-hat-shading.png",
                 tailColor: "images/hat/santa-hat-tail-color.png", tailShading: "images/hat/santa-hat-tail-shading.png" };
-  // The tail (scripts/make_santa_hat.py prints these): its pivot (share of the image's width,
-  // height), how far from it the bend is full (share of width), and the turn at which the
-  // pompom rests just touching the avatar's circle (degrees).
+  // Hat tail: pivot, bend reach and resting turn (from make_santa_hat.py).
   const HAT_TAIL = { x: 0.1818, y: 0.6135, reach: 0.1459, rest: 3.27 };
   const SKY_MASK = "images/lit/sky-mask.png";
 
-  // Colours in sRGB 0..1
+  // sRGB, 0..1
   const STONES = {
     slate: [[0.35, 0.37, 0.40], [0.60, 0.62, 0.66]],
     blackslate: [[0.05, 0.055, 0.065], [0.16, 0.17, 0.19]],
@@ -38,9 +21,7 @@
     silver: [0.92, 0.92, 0.94],
     red: [0.62, 0.10, 0.08],
   };
-  // Every stone and metal can be either part: the stone (the band) or the runes (and the
-  // gold edges and decals, which follow the border's runes). Gold stone is a metal band;
-  // slate runes are carved stone.
+  // Any stone or metal can be the band or the runes.
   // white: flat (almost no speckle), with a faint sheen
   const WHITE = { metal: 0.12, dark: [0.86, 0.86, 0.84], light: [0.92, 0.92, 0.90], spec: [1, 1, 1], rough: 0.45 };
   const MATERIALS = Object.keys(STONES).concat(["white"], Object.keys(METALS));
@@ -59,34 +40,27 @@
     guides: false,
     showBall: false,           // debug: show where the phone-tilt ball is and what it lights
     ballRadius: 300,           // phone tilt: radius of the ball's pool of light, CSS px
-    ornament: "off",           // the avatar as a Christmas bauble: off | glass | peppermint |
-                               //   dots | bumpy | portrait (the picture painted on it)
-                               //   (#ornament, or #glass, #peppermint, ...)
+    ornament: "off",           // off | glass | peppermint | dots | bumpy | portrait
     ornamentColor: "red",      // red | gold | blue | purple | green
-    ornamentBlend: 0.68,       // portrait: the ball's colour over the picture (overlay, 0..1);
-                               //   others: how much the ball covers the picture at the fade point
-    ornamentFadeFollow: false, // portrait: the fade follows the strongest light's highlight
-                               //   (moves with the cursor light); off: the fixed point below
-    ornamentFadeX: 0.18,       // portrait: the point the fade spreads out from (shares of the
-    ornamentFadeY: 0.19,       //   ball's radius from its centre; y down). Ctrl+click
-                               //   the ball sets it
-    ornamentFadeStart: 0.75,   // portrait: where the ball's colour starts to fade in (share
-    ornamentFadeEnd: 1.13,     //   of its radius) and where it is solid
+    ornamentBlend: 0.68,       // how much the ball covers the picture
+    ornamentFadeFollow: false, // fade follows the highlight
+    ornamentFadeX: 0.18,       // fade centre x
+    ornamentFadeY: 0.19,       // fade centre y
+    ornamentFadeStart: 0.75,   // fade start (share of radius)
+    ornamentFadeEnd: 1.13,     // fade end
     ornamentOpacity: 1.0,      // the ball's opacity (x its own: glass is clear in the middle)
     ornamentHang: 45,          // the cap and loop, tilted this far to the left (degrees)
     hatLight: 1.55,            // Santa hat: a fixed light above it, so it never sits dark
     ballRange: 25,             // phone tilt: degrees of tilt that take the ball to an edge
     goldButtons: true,         // a gold edge line around each link button
-    ringEdge: true,            // the profile: no stone ring, a gold line along the header's
-                               //   foot that circles the avatar (off: the lit stone ring)
+    ringEdge: true,            // gold line instead of the stone ring
     goldTitle: true,           // a gold line traced around the rune heading
     goldSubtitle: true,        // the subtitle in lit gold instead of yellow
     parallax: true,            // phone tilt shifts the banner a little inside its frame
     camera: false,             // experimental: a camera is the background and lights the card
     cameraFacing: "back",      // camera: back (facing away from the viewer) | front (selfie)
     cameraBlur: 14,            // camera: gaussian blur over it, CSS px
-    from: "scene",             // viewer: lights sit in front of the screen, tilted towards
-                               //   their spot in the scene; scene: right over the spot
+    from: "scene",             // viewer | scene
     distance: 900,             // viewer mode: how far in front of the screen, CSS px
     spread: 0.6,               // viewer mode: how far the tilt follows the scene spot (0..1)
     height: 320,               // scene mode: light height above the page, CSS px
@@ -106,9 +80,7 @@
   const ORNAMENTS = ["off", "glass", "peppermint", "dots", "bumpy", "portrait"];
   const ORNAMENT_COLORS = { red: [0.75, 0.05, 0.03], gold: [0.95, 0.62, 0.12], blue: [0.08, 0.22, 0.85],
                             purple: [0.45, 0.1, 0.8], green: [0.1, 0.6, 0.12] };
-  // Each style's own settings (over the ornament* defaults in settings above). The panel's
-  // Seasonal section can tune them per style ("Next style", then the sliders) and copy the
-  // result back here; tuned values are kept in this browser until then (lit-ornament-tuned).
+  // Per-style ornament settings; the panel can tune them.
   const ORNAMENT_KEYS = ["ornamentOpacity", "ornamentHang", "ornamentBlend", "ornamentFadeFollow",
                          "ornamentFadeX", "ornamentFadeY", "ornamentFadeStart", "ornamentFadeEnd"];
   const ORNAMENT_DEFAULTS = {
@@ -140,9 +112,7 @@
     if (f.has("ornament")) settings.ornament = "peppermint";
     for (const o of ORNAMENTS) if (o !== "off" && f.has(o)) settings.ornament = o;
     for (const c in ORNAMENT_COLORS) if (f.has(c)) settings.ornamentColor = c;
-    // while the Santa hat is on (December) and nothing is asked for, each load is the hat
-    // or a bauble of a random style and colour, half and half
-    // never the same look twice running: the last one is remembered in this browser
+    // In December, pick the hat or a random bauble, never the same twice in a row.
     const asked = f.has("hat") || f.has("nohat") || settings.ornament !== "off"
                   || [...f].some(w => w in ORNAMENT_COLORS);
     if (!asked && window.seasons && window.seasons.state.hat) {
@@ -165,14 +135,7 @@
   const card = document.querySelector(".--site-main .--container-component.--instance-container02");
   const ring = document.querySelector(".avatar-frame");
 
-  // Experimental (panel: "Camera", or the #camera flag): a camera (the back one by
-  // default, panel "Facing") replaces the
-  // background video, so the lights come from the room the viewer is in. The camera stream
-  // goes into the background <video> itself, so everything that reads the background
-  // (where it is, the light sampling) works unchanged. The front camera is mirrored like a
-  // selfie view; the
-  // golden hour / night look is off (it is made for the video's sky). Needs https or
-  // localhost, and the browser asks for permission.
+  // Experimental: use a camera as the background and light source.
   const cam = { stream: null, status: "" };
   async function setCamera(on) {
     if (!video) return;
@@ -190,7 +153,7 @@
     }
     cam.status = "camera: asking…";
     try {
-      // the chosen camera: required where the browser honours "exact", else preferred
+      // Prefer the chosen camera.
       const mode = settings.cameraFacing === "front" ? "user" : "environment";
       const want = facing => ({ video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
       const stream = await navigator.mediaDevices.getUserMedia(want({ exact: mode }))
@@ -207,8 +170,7 @@
       settings.camera = false; syncPanel();
     }
   }
-  // Blurred, scaled up a little so the blur's soft edges stay off screen; the front camera
-  // mirrored like a selfie view.
+  // Blur and scale up to hide soft edges; mirror the front camera.
   const camMirrored = () => settings.cameraFacing === "front";
   function styleCamera() {
     const blur = settings.cameraBlur;
@@ -218,9 +180,7 @@
   }
   let syncPanel = () => {};          // set by panel(): ticks the toggles to match settings
 
-  // =====================================================================================
-  // Shared WebGL helpers
-  // =====================================================================================
+  // --- Shared WebGL helpers ---
   const QUAD_VERT = `#version 300 es
   uniform vec4 uRect;      // x, y, w, h in device px (top-left origin)
   uniform vec2 uCanvas;    // canvas size, device px
@@ -250,9 +210,7 @@
     return new Proxy({}, { get: (c, k) => c[k] ?? (c[k] = gl.getUniformLocation(p, k)) });
   }
 
-  // mipmap: for masks drawn much smaller than their size (the ring: 1024 px drawn ~250 px
-  // across), so shrinking averages them instead of picking scattered texels, which left
-  // the thin runes broken up and mushy.
+  // Mipmaps keep thin runes crisp when drawn small.
   function newTexture(gl, source, filter = gl.LINEAR, mipmap = false) {
     const t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
@@ -274,14 +232,7 @@
     img.src = src;
   });
 
-  // Where the background video is on screen (CSS px). It keeps its aspect and covers the width.
-  // Where the picture is drawn: the video element is object-fit: cover, positioned 50% 0%
-  // (css/carrd-canvas.css), so the picture can be larger than the element and cropped.
-  // Returns {left, top, width, height} relative to the element's own box.
-  // The page's own window size (the layout viewport), which pinch zoom doesn't change.
-  // innerWidth/innerHeight shrink to the zoomed-in part on Firefox for Android, which
-  // stretched the lighting over the page. The page never scrolls (on phones only the card
-  // does), so this is also exactly the visible screen.
+  // Layout viewport size: innerWidth shrinks on pinch zoom in Firefox for Android.
   const viewW = () => document.documentElement.clientWidth || window.innerWidth;
   const viewH = () => document.documentElement.clientHeight || window.innerHeight;
 
@@ -303,13 +254,10 @@
     return [r.left + u * r.width, r.top + v * r.height];
   };
 
-  // =====================================================================================
-  // Frame canvas: ring and rune border
-  // =====================================================================================
+  // --- Frame canvas: ring and rune border ---
   const canvas = document.createElement("canvas");
   canvas.setAttribute("aria-hidden", "true");
-  // sized to the visible window in px every frame (frame()): on phones 100vh is taller than
-  // the visible area, which stretched the canvas and drew everything too low
+  // Sized in px each frame: 100vh is too tall on phones.
   canvas.style.cssText = "position:fixed;left:0;top:0;pointer-events:none;z-index:10;" +
     "opacity:0;transition:opacity 90ms ease-out";   // fades in with the card (css/main.css)
   const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, antialias: false });
@@ -329,22 +277,17 @@
   uniform sampler2D uTex2;         // uMode 3: R, G: surface direction x, y; B: metallic; A: roughness
   uniform vec4 uImg;               // uMode 3: where the image is (device px; the quad can be bigger)
   uniform float uHatLight;
-  uniform int uOrnStyle;           // uMode 4: 1 glass, 2 peppermint, 3 dots, 4 bumpy,
-                                   //   5 portrait (uTex, the avatar, painted on its front)
+  uniform int uOrnStyle;           // 1 glass, 2 peppermint, 3 dots, 4 bumpy, 5 portrait
   uniform vec3 uOrnCol;
   uniform vec2 uOrnShake;          // uMode 4, portrait: the picture's shake (ball radii)
   uniform float uOrnAlpha;
   uniform int uOrnFollow;          // uMode 4, portrait: 1 = the fade centres on the highlight
   uniform vec2 uOrnFadeAt;         // uMode 4, portrait: where the fade is centred (ball radii)
   uniform vec2 uOrnFade;           // uMode 4, portrait: the ball's colour fades in from x to y
-  uniform float uOrnBlend;         // uMode 4, portrait: how much the ball's colour overlays it         // uMode 4: opacity multiplier
-  uniform float uOrnHang;          // uMode 4: the cap and loop's tilt (radians, > 0 = left)         // uMode 3: a fixed light from above the hat (strength)
-  uniform vec4 uBend;              // uMode 3, the tail: pivot (x, y, device px from the image's
-                                   // corner), turn (radians, > 0 away from the circle), reach
-                                   // (px from the pivot at which the turn is full); w 0 = none
-  uniform int uMode;              // 0 = border (9-slice), 1 = ring, 2 = decal (whole texture),
-                                  // 3 = an object rendered in Blender (the Santa hat),
-                                  // 4 = the avatar as a bauble (uImg: centre x, y, radius)
+  uniform float uOrnBlend;         // bauble overlay amount
+  uniform float uOrnHang;          // cap tilt (radians)
+  uniform vec4 uBend;              // hat tail: pivot x, y, turn, reach (0 = none)
+  uniform int uMode;              // 0 border, 1 ring, 2 decal, 3 hat, 4 bauble
   uniform vec4 uRect;             // device px
   uniform float uBW;              // border width, device px
   uniform float uSlice;           // slice as a fraction of the texture
@@ -353,8 +296,7 @@
   uniform float uBump;
   uniform vec3 uStoneDark, uStoneLight, uMetal;
   uniform float uMetalRough;
-  // the band: stone (diffuse dark..light) or metal (uStoneSpec, uStoneRough); the runes:
-  // metal (uMetal, uMetalRough) or stone (diffuse uRuneDark..uRuneLight)
+  // Band and runes can each be stone or metal.
   uniform vec3 uStoneSpec, uRuneDark, uRuneLight;
   uniform float uStoneMet, uStoneRough, uRuneMet;
   uniform int uLightCount;
@@ -367,8 +309,7 @@
   uniform float uSparkle;          // strength of the glints on the metal
   uniform vec4 uGlint;             // cell size (CSS px), chance threshold, sharpness, gain
   uniform float uGoldEdges;        // 1: the band's edge lines (texture B) are raised gold
-  uniform float uDecal;            // > 0: a decal (gold drawn from a page element): all metal,
-                                   //   less sparkle; above 1, a faint glow so text stays readable
+  uniform float uDecal;            // > 0: gold decal; above 1 adds a glow
   uniform vec3 uView;              // direction to the viewer, in the card's own frame
   uniform float uTime;
 
@@ -389,22 +330,19 @@
     vec2 u = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
   }
-  // Stone grain, measured in border widths (not screen px) so it scales with the runes
-  // whatever size the border is drawn at: phones, browser zoom, pinch zoom.
+  // Stone grain, scaled with the border.
   float grain(vec2 local) {
     float unit = uMode == 1 ? uRect.z * 0.21 : uBW;   // the ring is ~4.8 border widths across
     vec2 p = local / unit * 15.4;                       // = 0.55 per CSS px at the desktop size
     return 0.55 * noise(p) + 0.3 * noise(p * 2.3) + 0.15 * noise(p * 5.1);
   }
 
-  // Height: runes raised, grooves sunk, a little stone grain; with gold edges the edge
-  // lines (texture B) are raised like the runes instead.
+  // Height: raised runes, sunk grooves, stone grain.
   float heightOf(vec4 t, float stoneGrain) {
     return t.r - 0.7 * t.g + 1.3 * t.b * uGoldEdges + 0.12 * stoneGrain;
   }
 
-  // The scene's lights on a smooth shiny surface, plus two fixed soft studio lights (above
-  // left, right) and a sky/floor reflection, so the bauble always reads glossy.
+  // Scene lights plus soft studio lights, so the bauble looks glossy.
   vec3 shine(vec3 pos, vec3 n, vec3 diff, vec3 spec, float shin, out vec3 refl) {
     vec3 v = uView;
     vec3 col = uAmbient * diff;
@@ -440,8 +378,7 @@
       float px = 1.0 / uImg.z;                                // a device px in these units
       vec4 outc = vec4(0.0);
       vec3 refl;
-      // portrait: where the fade is centred: where the strongest light's highlight is on the
-      // ball (the most reflective, so the picture shows most there), or a set point
+      // Centre the portrait fade on the highlight or a set point.
       vec2 fadeAt = uOrnFadeAt;
       if (uOrnFollow == 1) {
         float best = 0.0;
@@ -483,8 +420,7 @@
         vec3 paintCol = vec3(0.85);
         float rim = 0.0, pe = 0.0;          // pe: portrait, 0 at the centre, 1 at the edge
         if (uOrnStyle == 5) {
-          // the picture wrapped round the ball's front, all of it showing: even in angle on the
-          // ball, so on screen it bulges in the middle and squeezes towards its edge
+          // Wrap the picture round the front of the ball.
           vec3 ax = vec3(0.0, 0.0, 1.0), rt = vec3(1.0, 0.0, 0.0);
           float th = acos(clamp(dot(n, ax), -1.0, 1.0)), tmax = 1.0;     // ~57 degrees: all of it shows
           vec2 lc = vec2(dot(n, rt), n.y);
@@ -503,17 +439,14 @@
         float metal = 1.0 - paint;
         vec3 diff = mix(base * 0.18, paintCol, paint);
         if (uOrnStyle == 5) {
-          // the ball's colour over the picture, like an overlay blend layer at uOrnBlend: the
-          // tinted picture is then the ball's own shiny metal, so it reflects like the rest
+          // Overlay the ball's colour on the picture.
           vec3 ov = mix(2.0 * paintCol * base, 1.0 - 2.0 * (1.0 - paintCol) * (1.0 - base),
                         step(0.5, paintCol));
           float k = uOrnBlend * paint;
           metalCol = mix(metalCol, ov, k);
           metal = mix(metal, 1.0, k);
           diff = mix(diff, base * 0.18, k);
-          // towards the rim, more and more the ball's own colour
-          // a gradient from uOrnFade.x out to solid at uOrnFade.y (shares of the ball's radius on
-          // screen; the picture's own edge is at 0.84)
+          // Fade to the ball's own colour near the rim.
           float edge = smoothstep(uOrnFade.x, max(uOrnFade.y, uOrnFade.x + 0.01), pe);
           metalCol = mix(metalCol, base, edge);
           metal = mix(metal, 1.0, edge);
@@ -523,8 +456,7 @@
         vec3 c = shine(vec3(sp, 0.0) + n * uImg.z * 0.6, n, diff, spec, mix(40.0, 160.0, metal), refl);
         // glass: tinted, the specular adds on top even where the picture shows
         if (uOrnStyle != 5) {
-          // the other styles: see-through round the fade point, showing the picture under
-          // it (uOrnBlend: how much the ball covers it there), solid towards the rim
+          // Other styles: see-through at the fade point, solid at the rim.
           float edgeAll = smoothstep(uOrnFade.x, max(uOrnFade.y, uOrnFade.x + 0.01), length(p - fadeAt));
           a *= mix(uOrnBlend, 1.0, edgeAll);
         }
@@ -532,8 +464,7 @@
         c = c * a + refl;
         outc = vec4(c, a) * cov;
       }
-      // the cap and loop are drawn upright in a frame turned round the ball's centre (q), so
-      // they sit tilted on the ball; their normals are turned back (hang)
+      // Draw the cap and loop upright, then tilt them.
       float ch = cos(uOrnHang), sh = sin(uOrnHang);
       vec2 q = vec2(p.x * ch - p.y * sh, p.x * sh + p.y * ch);
       mat2 back = mat2(ch, -sh, sh, ch);   // columns: q frame -> page
@@ -592,8 +523,7 @@
       uv = pimg / uImg.zw; du = vec2(1.0 / uImg.z, 0.0); dv = vec2(0.0, 1.0 / uImg.w);
       if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) discard;
     }
-    // mipmapped masks (ring, decals): lean a little towards the sharper level, so small
-    // runes stay crisp instead of averaged soft
+    // Sharper mip level, so small runes stay crisp.
     float bias = uMode == 0 ? 0.0 : -0.6;
     vec4 m = texture(uTex, uv, bias);
     if (m.a < 0.004) discard;
@@ -619,9 +549,7 @@
     vec3 diffCol = mix(base * (1.0 - uStoneMet), runeStone * (1.0 - uRuneMet), rune);
     vec3 specCol = mix(mix(vec3(0.04), uStoneSpec, uStoneMet) * (1.0 - groove * 0.6),
                        mix(vec3(0.04), uMetal, uRuneMet), rune);
-    // An object rendered in Blender (the Santa hat): its colour (uTex, slightly
-    // desaturated), and from uTex2 the direction its surface faces, its metal (the gold
-    // lettering) and roughness, lit by the same lights as the frame.
+    // Blender-rendered hat, lit by the same lights as the frame.
     float fur = 0.0;                     // the hat's white fur (matte, roughness ~1)
     if (uMode == 3) {
       vec4 sh = texture(uTex2, uv, bias);
@@ -654,8 +582,7 @@
       facet = normalize(n + vec3(hash(gcell + 7.1) - 0.5, hash(gcell + 3.7) - 0.5, 0.0) * 0.5);
     }
     vec3 v = uView;
-    // Fill light, plus a stand-in for the sky the metal reflects (Blender used an HDRI):
-    // bright where the surface faces the viewer, a little darker on the bevels.
+    // Fill light plus a simple sky reflection.
     vec3 col = uAmbient * diffCol + uEnv * specCol * mix(0.45, 1.0, pow(n.z, 4.0));
     vec3 evenLit = uAmbient * diffCol;   // the same light, as if it fell evenly (for the fur)
     for (int i = 0; i < ${MAX_LIGHTS}; i++) {
@@ -672,8 +599,7 @@
       float spec = pow(max(dot(n, h), 0.0), shin) * (shin + 8.0) / 40.0;
       col += spot * uLightCol[i] * (diffCol * wrap + specCol * spec * ndl);
       evenLit += spot * uLightCol[i] * diffCol * 0.72;
-      // Glints: a few tiny facets on the metal, each tilted a little at random, flash when a
-      // light lines up with them, so they come and go as the lights drift.
+      // Tiny tilted facets flash when a light lines up.
       if (glintCell > 0.0) {
         float g = pow(max(dot(facet, h), 0.0), uGlint.z) * glintCell * ndl;
         col += spot * uLightCol[i] * mix(specCol, vec3(1.0), 0.4) * g * uSparkle * uGlint.w
@@ -682,15 +608,14 @@
     }
     col += mix(runeStone, uMetal, uRuneMet) * max(0.0, uDecal - 1.0) * (0.6 + 0.4 * n.z);   // decal glow
     if (uMode == 3) {
-      // a fixed, warm-white spotlight above the hat, a little in front: it always reads lit,
-      // like the card around it, whatever the scene's lights are doing
+      // Fixed warm light above the hat.
       vec3 Lh = normalize(vec3(-0.15, -0.6, 0.8));          // page y is down: from above
       float wrapH = max((dot(n, Lh) + 0.45) / 1.45, 0.0);
       vec3 hl = vec3(1.0, 0.96, 0.9) * uHatLight;
       col += hl * diffCol * wrapH;
       evenLit += hl * diffCol * 0.75;
     }
-    // the fur takes the scene's light but barely its direction: a quarter of the shading
+    // Fur: mostly even light.
     col = mix(col, evenLit, fur * 0.75);
     col = col / (1.0 + col * 0.45);      // soft tone curve so highlights don't clip hard
     outColor = vec4(col * m.a, m.a);
@@ -707,10 +632,7 @@
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-  // =====================================================================================
-  // Scene background: the video, graded towards golden hour and/or night, with its sky
-  // keyed out and replaced (separate canvas behind the card)
-  // =====================================================================================
+  // --- Scene background: golden hour and night grading ---
   const bg = document.createElement("canvas");
   bg.setAttribute("aria-hidden", "true");
   bg.style.cssText = "position:absolute;pointer-events:none;z-index:0;display:none";
@@ -720,8 +642,7 @@
   const sun = { u: 0.6, v: 0.35, up: 1 };     // up: 0 below the horizon .. 1 well above it
   let skyBottom = 0.45;
   const path = { rise: { u: 0.1, v: 0.4 }, set: { u: 0.6, v: 0.45 }, apex: 0.08 };
-  // Where a body is at fraction f of its trip across the sky (0 = rising, 1 = setting;
-  // outside 0..1 it is below the horizon).
+  // Sky position at fraction f of the trip (0 = rise, 1 = set).
   function bodyAt(f, out) {
     const lerp = (a, b) => a + (b - a) * f;
     const arc = Math.sin(Math.PI * f);
@@ -742,7 +663,7 @@
   uniform float uGolden, uNight; // scene weights, 0..1
   uniform float uTime, uAspect;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  // Draws a sun or moon disc with a glow into sky; returns the glow (to spill on the ground).
+  // Draws a glowing disc and returns its glow.
   vec3 body(vec2 uv, vec2 at, float radius, vec3 col, vec3 glowCol, float glowFall, inout vec3 sky) {
     vec2 d = (uv - at) * vec2(uAspect, 1.0);
     float r = length(d);
@@ -801,9 +722,7 @@
     for (let y = top; y < Math.min(c.height, top + c.height * 0.12); y++)
       for (let xx = 0; xx < c.width; xx++) if (d[(y * c.width + xx) * 4] > 230) { sx += xx; n++; }
     if (n) { moon.u = sx / n / c.width + 0.04; moon.v = top / c.height + 0.09; }
-    // Paths for the sun and moon: they rise behind the mountain on the left (the sky's
-    // leftmost point), arc up near the top of the sky and set into the gap between the
-    // peaks (the sky's lowest point). The sky mask hides them behind the mountains.
+    // Sun and moon paths; the sky mask hides them behind the mountains.
     let bottom = 0, bx = 0, left = c.width, ly = 0;
     for (let i = 0; i < c.width * c.height; i++) if (d[i * 4] > 230) {
       const y = Math.floor(i / c.width), xx = i % c.width;
@@ -823,8 +742,7 @@
   function drawScene(time) {
     const on = settings.light === "video" && BU && (weights.golden > 0.004 || weights.night > 0.004);
     bg.style.display = on ? "block" : "none";
-    // js/router.js shows a placeholder until the background is decided: graded by this
-    // canvas (once it has a picture to grade), or the plain video when it is day
+    // Tell router.js the background is ready.
     const decided = settings.light !== "video" || bgBroken || (BU && (!on || bgVideoReady()));
     if (decided && !bgSignalled) {
       bgSignalled = true;
@@ -869,15 +787,8 @@
     if (snapWanted) snapshotScene(true);
   }
 
-  // =====================================================================================
-  // Time of day: weights for golden hour and night
-  // =====================================================================================
-  // Today's sunrise and sunset for roughly where the visitor is, without asking for their
-  // location: the browser's time zone gives approximate coordinates (a small table of
-  // zones; otherwise longitude from the UTC offset and ~40° latitude), and the standard
-  // sunrise equation gives the times, usually within 15-30 minutes. Golden hour is full
-  // within ~45 min of sunrise/sunset and fades out over the next hour; night is fully in
-  // from ~2 h after sunset to ~1.5 h before sunrise.
+  // --- Time of day ---
+  // Estimate sunrise and sunset from the time zone (no location needed).
   const ZONES = {   // time zone: [latitude, longitude]
     "America/New_York": [40.7, -74.0], "America/Toronto": [43.7, -79.4], "America/Chicago": [41.9, -87.6],
     "America/Denver": [39.7, -105.0], "America/Phoenix": [33.4, -112.1], "America/Los_Angeles": [34.1, -118.2],
@@ -947,8 +858,7 @@
     const golden = 1 - smooth(0.75, 1.75, near);
     return { night: Math.min(1, Math.max(0, night)), golden };
   }
-  // The shown time glides to the scene's hour (the short way round the clock, ~2 s), so
-  // switching scenes moves the sun and moon along their paths instead of jumping.
+  // Glide to the scene hour, so the sun and moon move smoothly.
   let shownHour = null, lastWeightsTime = 0;
   function updateWeights(time) {
     const dt = Math.min(1, Math.max(0, (time - lastWeightsTime) / 1000));
@@ -958,8 +868,7 @@
     const diff = ((goal - shownHour + 36) % 24) - 12;          // -12..12
     shownHour = (shownHour + diff * (1 - Math.exp(-dt * 2.2)) + 24) % 24;
     const w = weightsAt(shownHour);
-    // the first visit starts as day and eases into the scene; later ones ease from the scene
-    // the last visit ended on (introFrom), so a reload barely moves
+    // First visit starts as day; later ones start from the last scene.
     const f0 = introFrom || { golden: 0, night: 0 };
     weights.golden = cam.stream ? 0 : f0.golden + (w.golden - f0.golden) * intro.e;
     weights.night = cam.stream ? 0 : f0.night + (w.night - f0.night) * intro.e;
@@ -969,39 +878,22 @@
     bodyAt((((shownHour - (set - 0.5)) % 24) + 24) % 24 / night, moon);
   }
 
-  // =====================================================================================
-  // Lights
-  // =====================================================================================
+  // --- Lights ---
   const pointer = { x: viewW() * 0.3, y: viewH() * 0.2 };
   addEventListener("pointermove", e => {
     pointer.x = e.clientX; pointer.y = e.clientY; pointer.moved = performance.now(); pointer.inside = true;
   }, { passive: true });
   document.documentElement.addEventListener("pointerleave", () => { pointer.inside = false; });
 
-  // The mouse as a small light: a soft pool around the pointer, bright while it moves and
-  // fading out after a moment of stillness, so it can be raked across the metal.
+  // Mouse light: bright while moving, then fades.
   const cursorGlow = { level: 0, last: 0 };
-  // Phones: tilting the phone (gyroscope/accelerometer via deviceorientation) moves an
-  // invisible ball around the screen that carries a soft light, and shifts the viewing
-  // angle, so reflections and glints move. The ball follows the tilt closely, smoothed.
-  // The first reading is "neutral", whatever angle the phone is held at; neutral drifts
-  // slowly towards the current angle so it settles if the phone is put down at a new angle.
-  // iPhones ask for permission, which needs a tap, so the first tap asks.
-  // Works like a joystick: the ball rests in the middle of the screen and the phone's tilt
-  // away from "neutral" pushes it out (gx, gy: -1..1 across the screen, eased so it never
-  // quite reaches an edge, and never a corner). Neutral is the first reading; it stays put
-  // while the phone is being moved, and snaps (a quick glide home) to how the phone is
-  // held once it has been calm: set down (turning under 1.5°/s for 1 s) or held and looked
-  // at (under 10°/s, a hand's jitter and slow wander, for 1.5 s). A deliberate tilt turns
-  // the phone far faster than that.
-  // Tilt is measured from the direction of "up" in the phone's own frame, which stays
-  // steady when the phone is held upright (left/right tilt alone jumps about there).
+  // Phone tilt works like a joystick that moves a ball of light.
+  // Neutral is the first reading, and resets once the phone is held still.
   const motion = { active: false, gx: 0, gy: 0, x: 0, y: 0, up: null, base: null,
                    ball: null, last: 0, smooth: null, rate: 0, calm: [0, 0], homing: 0 };
   window.litMotion = motion;                // js/seasons.js shifts snow and leaves with it
   const STILL = [[1.5, 1.0], [10, 1.5]];    // [turning speed °/s, seconds]: set down, held
-  // Debug (panel: "Show ball"): a dot where the ball is.
-  // Solid ring = the edge of its pool of light, dashed ring = where it reaches full strength.
+  // Debug: solid ring = edge of the light, dashed ring = full strength.
   const ballDot = document.createElement("div");
   ballDot.setAttribute("aria-hidden", "true");
   ballDot.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:21;display:none";
@@ -1033,8 +925,7 @@
   }
   function updateJoystick(dt) {
     const u = motion.up, base = motion.base;
-    // Calm: how fast the phone is turning (°/s, from a lightly smoothed "up" so sensor
-    // noise doesn't count), and for how long it has stayed under each limit.
+    // How long the phone has been turning slowly.
     const deg = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * 180 / Math.PI;
     if (!motion.smooth) motion.smooth = u.slice();
     if (dt > 0) {
@@ -1052,8 +943,7 @@
       const k = 1 - Math.exp(-dt / 0.07);
       for (let i = 0; i < 3; i++) base[i] += (u[i] - base[i]) * k;
     }
-    // tilt away from neutral, in the phone's frame: x towards its right edge, y towards
-    // its bottom edge (downhill = where the ball goes); sin(Tilt range) = full deflection
+    // Tilt away from neutral.
     const full = Math.sin(settings.ballRange * Math.PI / 180);
     let vx = -(u[0] - base[0]) / full, vy = (u[1] - base[1]) / full;
     // turned sideways: the screen's axes are the phone's turned by the screen angle
@@ -1069,8 +959,7 @@
         DeviceOrientationEvent.requestPermission().catch(() => {});
       });
     }
-    // Chrome and Edge also have requestPermission now, but grant it without asking;
-    // Firefox doesn't have it. So always listen, and ask as well where it exists.
+    // Always listen; also ask where permission exists.
     addEventListener("deviceorientation", onOrientation);
   }
   const BALL_CORE = 0.35;
@@ -1082,8 +971,7 @@
     motion.x += (motion.gx - motion.x) * 0.15;      // smooth out sensor jitter (viewing angle)
     motion.y += (motion.gy - motion.y) * 0.15;
     const W = viewW(), H = viewH();
-    // The joystick's position on screen (see motion). A stiff spring takes the ball there,
-    // so it keeps up with the phone's movement but glides instead of jumping.
+    // A stiff spring moves the ball smoothly.
     const m = Math.min(W, H) * 0.06;
     const tx = W / 2 + motion.gx * (W / 2 - m), ty = H / 2 + motion.gy * (H / 2 - m);
     if (!motion.ball) motion.ball = { x: tx, y: ty, vx: 0, vy: 0 };
@@ -1091,8 +979,7 @@
     b.vx += (K * (tx - b.x) - C * b.vx) * dt;
     b.vy += (K * (ty - b.y) - C * b.vy) * dt;
     b.x += b.vx * dt; b.y += b.vy * dt;
-    // a spotlight straight down from 200 px up: a pool of light ballRadius across its edge,
-    // full strength inside BALL_CORE of it
+    // Spotlight straight down from 200 px.
     const k = 0.95 * settings.strength, z = 200, r = settings.ballRadius;
     return { pos: [b.x, b.y, z], col: [1.1 * k, 1.05 * k, 0.95 * k], dir: [0, 0, -1],
              cone: [Math.cos(Math.atan(r / z)), Math.cos(Math.atan(r * BALL_CORE / z))] };
@@ -1162,8 +1049,7 @@
     }
     target.ambient = sum.map((c, k) => 0.22 + c * 0.55 + AMBIENT[k] * 0.1);
     target.env = sum.map(c => 0.35 + c * 0.75);
-    // key lights: the two brightest spots (upper part of the frame counts more), at least
-    // a third of the frame apart
+    // Key lights: the two brightest, well-separated spots.
     const spots = [];
     for (let y = 0; y < SY; y++) for (let x = 0; x < SX; x++) {
       const p = at(x, y);
@@ -1178,9 +1064,7 @@
   }
 
   function ease(cur, tgt, a) { for (let k = 0; k < cur.length; k++) cur[k] += (tgt[k] - cur[k]) * a; }
-  // Eased towards the sampled video over ~6 s (~12 s for where the key lights are): the
-  // background is a 4 s loop of a still scene, and following it closely made the light jump
-  // every time the clip started over. The camera follows quickly (the room can change).
+  // Ease slowly, so the light doesn't jump when the video loops.
   let lastEase = 0, sampled = false, settled = false;
   function easeScene(time) {
     const dt = Math.min(0.25, Math.max(0, (time - (lastEase || time)) / 1000));
@@ -1205,9 +1089,7 @@
     return [r.left + r.width / 2, r.top + r.height / 2];
   }
 
-  // Where a light whose scene spot is at screen (x, y) goes. Scene: right over the spot.
-  // Viewer: out in front of the screen (towards whoever is looking at it), moved only part
-  // of the way towards the spot, so the card is lit from the front with a tilt.
+  // Where a light sits: over its scene spot, or in front of the screen.
   function place(x, y) {
     if (settings.from === "scene") return [x, y, settings.height];
     const [ax, ay] = aimPoint();
@@ -1298,9 +1180,7 @@
       for (const el of document.querySelectorAll(`.lit-panel [data-set="${k}"]`)) el.value = settings[k];
   }, true);
 
-  // =====================================================================================
-  // Guides: each key light's line from its source through the aim point
-  // =====================================================================================
+  // --- Guides ---
   const NS = "http://www.w3.org/2000/svg";
   const guides = document.createElementNS(NS, "svg");
   guides.setAttribute("aria-hidden", "true");
@@ -1322,21 +1202,15 @@
     guides.innerHTML = svg;
   }
 
-  // =====================================================================================
-  // Drawing
-  // =====================================================================================
+  // --- Drawing ---
   let texAvatar = null;
   let texBorder, texRing, texHat = null, texHatShading = null, texTail = null, texTailShading = null;
   let clock = null, clockAt = -1e9;
 
-  // Intro: the page starts as plain, fully lit daylight (like the static version) and the
-  // whole scene, background and the frame's lights together, eases into the current time of
-  // day over INTRO_MS (ease-in-out cubic); key lights glide in from above the card and the
-  // sparkle comes last. Reduced motion: a short fade without the glide.
+  // Intro: ease from daylight to the current scene.
   const INTRO_MS = reduceMotion ? 400 : 2600;
   let introStart = null;
-  // The scene the last visit showed (this browser): later loads start from it instead of
-  // daylight, without the key lights' glide, over a time that fits how far it has to go.
+  // Last scene shown; the next load starts from it.
   let introFrom = null, introMs = INTRO_MS;
   try {
     const last = JSON.parse(localStorage.getItem("lit-last-scene"));
@@ -1347,16 +1221,13 @@
     try { localStorage.setItem("lit-last-scene", JSON.stringify({ golden: weights.golden, night: weights.night })); } catch (e) {}
     snapWanted = intro.e >= 1;                 // and the graded background, on the next frame
   }
-  // A small JPEG of the graded background, which js/router.js shows from the first frame of
-  // the next visit (until this script's own background is up). Taken right after drawing,
-  // while the canvas still holds the frame; removed when the scene is plain day.
+  // Save a background snapshot for router.js; none for plain day.
   let snapWanted = false;
   function snapshotScene(on) {
     snapWanted = false;
     try {
       if (!on) { localStorage.removeItem("lit-last-bg"); return; }
-      // up to 1600 px across (sharp enough on most screens): WebP where the browser can
-      // write it (about half the size), JPEG otherwise
+      // Up to 1600 px; WebP, else JPEG.
       const c = document.createElement("canvas");
       c.width = Math.min(bg.width, 1600); c.height = Math.round(c.width * bg.height / bg.width);
       const ctx = c.getContext("2d");
@@ -1365,8 +1236,7 @@
       let url = c.toDataURL("image/webp", 0.82);
       if (!url.startsWith("data:image/webp")) url = c.toDataURL("image/jpeg", 0.85);
       localStorage.setItem("lit-last-bg", url);
-      // and its colours top to bottom (8 bands), which js/router.js paints at once as a
-      // gradient while the snapshot itself is still being decoded
+      // Eight colour bands, used as an instant placeholder.
       const t = document.createElement("canvas");
       t.width = 1; t.height = 8;
       const tc = t.getContext("2d");
@@ -1438,11 +1308,7 @@
     return [r.left * dpr, r.top * dpr, r.width * dpr, r.height * dpr];
   }
 
-  // =====================================================================================
-  // WASD tilt (debugging): tilts the card in 3D; the frame canvas gets the same transform,
-  // the shader the matching view direction, and the background shifts a little the other
-  // way. R resets.
-  // =====================================================================================
+  // --- WASD tilt (debugging, R resets) ---
   const tilt = { yaw: 0, pitch: 0 };
   const held = new Set();
   const siteBg = video && video.closest(".--site-bg");
@@ -1509,8 +1375,7 @@
         `
 Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     }
-    // up to 3 device px per CSS px: phones are ~2.6x and browser zoom raises it; at a 2x cap
-    // both were drawn small and stretched, which blurred the ring, border and gold
+    // Up to 3x, so phones and zoom stay sharp.
     const dpr = Math.min(devicePixelRatio || 1, 3);
     const w = Math.round(viewW() * dpr), h = Math.round(viewH() * dpr);
     if (canvas.style.width !== viewW() + "px" || canvas.style.height !== viewH() + "px") {
@@ -1552,8 +1417,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       gl.uniform1f(U.uTileRatio, BORDER.tile / BORDER.slice);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
-    // the ring and the decals only inside the card's border: on phones the card's
-    // contents can scroll behind the border
+    // Clip to the card's border: contents scroll behind it on phones.
     let scissor = null;
     if (card) {
       const [cx, cy, cw, ch] = rectOf(card, dpr);
@@ -1574,8 +1438,8 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     drawDecals(dpr, scissor);
     if (!drawOrnament(dpr, scissor)) drawHat(dpr, scissor);
     parallax();
-    if (!revealed && pageReady) {               // the card and the lit frame appear together,
-      revealed = true;                          // complete; then the scene's transition starts
+    if (!revealed && pageReady) {               // card and lit frame appear together
+      revealed = true;
       canvas.style.opacity = "1";
       document.documentElement.classList.remove("loading", "lit-pending");
       introStart = null;
@@ -1583,20 +1447,9 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     requestAnimationFrame(frame);
   }
 
-  // =====================================================================================
-  // Gold decals: gold lit like the frame's metal, drawn from page elements. Each gets a
-  // mask made on a 2D canvas (R: height, flat-topped with a narrow hard chamfer like the
-  // border's edge lines; A: coverage) at its laid-out size,
-  // remade when that size, the fonts or the pixel ratio change:
-  //   buttons:  an edge line just inside each link button's rounded outline;
-  //   title:    a line traced right along the rune heading's glyphs. The glyphs themselves
-  //             are drawn from the same layout on a small canvas inside the heading (the
-  //             heading's own text turns transparent), so the line can't drift off them:
-  //             the browser's own text and a canvas copy of it differ by a pixel or two;
-  //   subtitle: the subtitle's own glyphs (its text turns transparent, keeping its shadow).
-  // Text is placed glyph by glyph from the browser's own layout (Range rects), so it
-  // matches whatever font and fallback the page uses.
-  // =====================================================================================
+  // --- Gold decals: buttons, title and subtitle ---
+  // Each is a mask on a 2D canvas, remade when its size changes.
+  // Text uses the browser's own layout, so it lines up exactly.
   const decals = [];
   for (const a of document.querySelectorAll(".--buttons-component>.--li>.---a"))
     decals.push({ el: a, kind: "button", set: "goldButtons" });
@@ -1640,8 +1493,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     // CSS px around the element (the avatar hangs half below the header's box)
     const pad = d.kind === "outline" ? 8 : d.kind === "header"
       ? Math.ceil(d.el.querySelector(".avatar").offsetHeight * 0.6) + 4 : 3;
-    // the mask is made at 2x or more and mipmapped: on 1x screens a mask at screen size,
-    // bevelled, turned small text to mush
+    // 2x or more, so small text stays sharp on 1x screens.
     const ss = Math.max(2, dpr);
     const cw = Math.ceil((w + 2 * pad) * ss), ch = Math.ceil((h + 2 * pad) * ss);
     if (cw < 2 || ch < 2) return;
@@ -1684,11 +1536,11 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       html.classList.toggle("lit-gold-title", hidden);
       if (!gs.length) return;
       const size = parseFloat(getComputedStyle(d.el).fontSize);
-      if (d.kind === "outline") {           // a ring: a wide stroke minus the glyphs and a gap
+      if (d.kind === "outline") {           // outline: a wide stroke minus the glyphs
         const lw = Math.max(1.4, size * 0.038);
-        c.lineWidth = 2 * lw;                           // a stroke centred on the edge,
+        c.lineWidth = 2 * lw;
         for (const g of gs) { c.font = g.font; c.strokeText(g.ch, g.x, g.y); }
-        c.globalCompositeOperation = "destination-out";  // minus the glyph: outside half only
+        c.globalCompositeOperation = "destination-out";  // keep the outside half
         for (const g of gs) { c.font = g.font; c.fillText(g.ch, g.x, g.y); }
         c.globalCompositeOperation = "source-over";
         soft = lw * 0.18;
@@ -1757,8 +1609,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     if (any) { gl.uniform1f(U.uDecal, 0); gl.disable(gl.SCISSOR_TEST); }
   }
 
-  // The avatar as a Christmas bauble (settings.ornament): a shiny ball over the picture
-  // with a silver cap and loop; it takes the place of the Santa hat while it is on.
+  // The avatar as a Christmas bauble; replaces the hat.
   function drawOrnament(dpr, scissor) {
     const style = settings.ornament === "portrait" && !texAvatar ? 0   // the hat until it loads
       : ORNAMENTS.indexOf(settings.ornament);
@@ -1767,8 +1618,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     const fr = ring.getBoundingClientRect();
     const cx = (fr.left + fr.width / 2) * dpr, cy = (fr.top + fr.height / 2) * dpr;
     const r = fr.width * 0.7435 / 2 * dpr;                  // the avatar's circle (as js/seasons.js)
-    // js/easter-egg.js shakes the picture: the portrait's painted picture moves with it (the
-    // other styles show the real one, which moves by itself); the ball stays put
+    // The portrait moves with the easter egg shake; the ball stays put.
     const sh = window.avatarShake || { x: 0, y: 0 };
     gl.uniform2f(U.uOrnShake, sh.x * dpr / r, sh.y * dpr / r);
     gl.activeTexture(gl.TEXTURE0);
@@ -1791,8 +1641,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     return true;
   }
 
-  // The Santa hat (js/seasons.js places it, as an image for the static page): drawn here
-  // lit, where its image is, once its textures have loaded; the image is then hidden.
+  // Draw the lit hat in place of its image.
   function drawHat(dpr, scissor) {
     const img = document.querySelector(".santa-hat");
     const on = !!(img && texHat && img.style.display !== "none");
@@ -1826,9 +1675,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     gl.disable(gl.SCISSOR_TEST);
   }
 
-  // The tail's swing, a fixed loop timed to the background video (a 4 s loop of trees in the
-  // wind), so it moves with them: out and back against the avatar's circle, a bounce off it,
-  // a smaller one, then still. Degrees, > 0 away from the circle.
+  // Tail swing, timed to the 4 s background loop.
   function tailSwing() {
     const T = video && video.duration > 0 && isFinite(video.duration) ? video.duration : 4.033;
     const now = video && !video.paused && video.readyState >= 2 ? video.currentTime : performance.now() / 1000;
@@ -1837,8 +1684,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
     return arc(0, 0.55, A) + arc(0.55, 0.75, A * 0.3) + arc(0.75, 0.87, A * 0.08);
   }
 
-  // Phone tilt shifts the banner a little inside its frame (the frame crops it, so it is
-  // scaled up just enough to keep its edges hidden).
+  // Phone tilt shifts the banner a little.
   const banner = document.querySelector(".--instance-image01 .--frame>img");
   function parallax() {
     if (!banner) return;
@@ -1848,9 +1694,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
   }
 
 
-  // =====================================================================================
-  // Control panel
-  // =====================================================================================
+  // --- Control panel ---
   const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/.test(location.hostname) || location.protocol === "file:";
   function panel() {
     if (window.seasons) { settings.season = window.seasons.state.season; settings.hat = window.seasons.state.hat; }
@@ -2071,8 +1915,7 @@ Sun ${fmt(sunTimes.rise)}–${fmt(sunTimes.set)} · ${sunTimes.where}`;
       if (taps.length >= 6) {
         taps.length = 0;
         streakEnd = now + 1200;
-        // quick taps select words (and Android shows its Copy/Search bar), so clear any
-        // selection now and again once the taps have settled
+        // Clear text selected by quick taps.
         const unselect = () => getSelection().removeAllRanges();
         unselect();
         setTimeout(() => { p.hidden = !p.hidden; unselect(); }, 400);

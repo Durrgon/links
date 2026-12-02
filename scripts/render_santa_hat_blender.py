@@ -1,31 +1,8 @@
-"""Render the posed Santa hat as lighting maps for the links site (js/lit.js lights it live)
-plus a plain lit render for the static page; then pack them with scripts/make_santa_hat.py.
+"""Render the Santa hat's lighting maps and a static version.
 
-The hat comes from D:/BlenderStuff/SantaHatRig/santa-hat-rig.blend, made by
-scripts/rig_santa_hat_blender.py from the house scene: a stock model (its red uses the stock
-color.jpg) with a custom white band from Substance Painter (gold "Nattfödd" lettering;
-Documents/Adobe/Adobe Substance 3D Painter/export/white_*), upright, with a bone chain down
-the tail (pose it there; this renders the hat as posed).
-Run from the repo root:
-  "G:/SteamLibrary/steamapps/common/Blender/blender.exe" -b "D:/BlenderStuff/SantaHatRig/santa-hat-rig.blend" \
-      --python scripts/render_santa_hat_blender.py -- <out_dir> 900
+Run on the rig .blend, then pack the renders:
+  "G:/SteamLibrary/steamapps/common/Blender/blender.exe" -b "D:/BlenderStuff/SantaHatRig/santa-hat-rig.blend" --python scripts/render_santa_hat_blender.py -- <out_dir> 900
   python scripts/make_santa_hat.py <out_dir>
-The hat sits on an invisible "head": a holdout sphere where the avatar's circle is, so what
-lies behind the head (the back of the brim, the inside of the hat, the pompom where the
-pose swings it back) is cut away and the hat looks like it rests on the picture rather than
-over it. Whatever of the hat's body pokes into the head is pushed out to its surface
-(smoothly, so the brim widens to fit); the tail is left as posed. HEAD_SCALE sets the
-circle's size against the hat; FIT how much the brim has to stretch; hat_head.json gives
-where the circle is in the image, for js/seasons.js.
-The .blend is never saved. Outputs (all the same framing, transparent background):
-  hat_albedo.png  colour (the stock texture; NAME_ON_BAND: the band's custom gold name)
-  hat_normal.png  surface direction in the camera's frame (RGB = XYZ * 0.5 + 0.5)
-  hat_metal.png   R: metallic (the gold lettering, if any), G: roughness
-  (all of the hat but its tail, cut by the head)
-  tail_*.png      the same three maps for the tail alone (js/lit.js bends and bounces it)
-  hat_beauty.png  lit render (hat and tail), for the static page
-  hat_head.json   in the image, in pixels: the head circle (centre, radius), the tail's pivot
-                  (where it bends from) and the pompom (centre, radius)
 """
 import bpy, bmesh, sys, math, os, json
 from mathutils import Vector, Euler, Matrix
@@ -51,8 +28,7 @@ posed = bpy.data.meshes.new_from_object(src.evaluated_get(bpy.context.evaluated_
 scene = bpy.data.scenes.new("HatOnly")
 hat = bpy.data.objects.new("hat", posed)
 scene.collection.objects.link(hat)
-# the rig file's hat is upright with the lettering to the front: tip it 14 degrees
-# anticlockwise on screen
+# Tip the hat 14 degrees anticlockwise.
 tilt = Euler((0, math.radians(-14), 0)).to_matrix()
 hat.rotation_euler = tilt.to_euler()
 hat.matrix_world = tilt.to_4x4()          # set directly: this scene isn't evaluated yet
@@ -81,12 +57,11 @@ scene.render.image_settings.color_mode = "RGBA"
 scene.render.image_settings.color_depth = "8"
 print("ASPECT", round(w / h, 4))
 
-# ---------- the head: a holdout sphere the brim rests on
-# the white band's lowest ring, with the hat upright (before the on-screen tilt)
+# Head: a holdout sphere for the brim.
 upright = Matrix.Identity(3)             # the rig file's hat is upright already
 white_index = [i for i, m in enumerate(hat.data.materials) if m.name == "white"][0]
 white = [p for p in hat.data.polygons if p.material_index == white_index]
-# the white parts are the band and the pompom: keep the biggest connected piece (the band)
+# Keep the biggest white piece: the band.
 parent = {}
 def find(v):
     while parent.setdefault(v, v) != v:
@@ -119,7 +94,7 @@ d = math.sqrt(max(R * R - rest * rest, 0.0))         # head centre below the bri
 head_local = Vector((cx, cy, z_lo + (z_hi - z_lo) * 0.25 - d))
 head_c = Euler((0, math.radians(-14), 0)).to_matrix() @ head_local   # the same on-screen tilt
 
-# ---------- fit the hat to the head (upright frame; depth is y, as for the camera)
+# Fit the hat to the head.
 pp = [upright @ hat.data.vertices[i].co for i in pompom]
 pom_c = sum(pp, Vector()) / len(pp)
 pom_r = max((p - pom_c).length for p in pp)
@@ -128,11 +103,10 @@ soft = R * 0.05
 inv = upright.inverted()
 for v in hat.data.vertices:
     p = upright @ v.co
-    # the pompom and the tail's end (1, fading to 0 up the tail) stay as posed
+    # The pompom and tail end stay as posed.
     t = ((p - pom_c).length - pom_r * 1.2) / reach
     tail = 1.0 if t <= 0 else max(0.0, 1.0 - t) ** 2 * (3 - 2 * max(0.0, 1.0 - t)) if t < 1 else 0.0
-    # out of the head: a soft minimum distance from its centre (softplus), so the brim
-    # stretches round it without a crease
+    # Push the brim softly out of the head.
     off = p - head_local
     dist = off.length
     target = R * 1.004
@@ -142,7 +116,7 @@ for v in hat.data.vertices:
     v.co = inv @ p
 hat.data.update()
 
-# frame the camera again: the brim is a little wider now
+# Reframe for the wider brim.
 pts = [tilt @ v.co for v in hat.data.vertices]
 lo = Vector([min(p[i] for p in pts) for i in range(3)])
 hi = Vector([max(p[i] for p in pts) for i in range(3)])
@@ -160,7 +134,7 @@ scene.collection.objects.link(head)
 head.matrix_world = Matrix.Translation(head_c) @ Matrix.Scale(R, 4)
 head.is_holdout = True
 
-# where it lands in the image (x right, y down, pixels)
+# Position in the image.
 os_ = cam_data.ortho_scale
 hx = (head_c.x - cam.location.x) / os_ * size + size / 2
 hy = size / 2 - (head_c.z - cam.location.z) / os_ * size
@@ -168,8 +142,7 @@ hr = R / os_ * size
 print("HEAD", round(hx, 1), round(hy, 1), round(hr, 1))
 
 
-# ---------- two layers: the tail (from TAIL_CUT of the way up to the body down to the
-# pompom), which js/lit.js bends and bounces, and the rest of the hat (the body)
+# Split into the tail (animated by lit.js) and the body.
 band_top = max(p.z for p in pts_band)
 body_c = Vector((cx, cy, band_top))
 L = (body_c - pom_c).length
@@ -264,8 +237,7 @@ def render(name):
 
 
 def layer(which):
-    """Show one layer: the body (cut by the head) or the tail (cut by the body, not the
-    head: it bounces against the circle on the page); None = both, for the static render."""
+    """Show one layer."""
     body.hide_render = False
     body.is_holdout = which == "tail"
     tail_obj.hide_render = which == "body"
@@ -286,8 +258,7 @@ def passes(prefix):
     render(f"{prefix}_normal.png")
 
 
-# ---------- materials: the stock red; the white band plain (the stock texture) or with the
-# custom gold name
+# Materials.
 red_col = image_of("red", "Base Color")
 white_col = image_of("white", "Base Color") if NAME_ON_BAND else red_col   # stock covers both
 red_rough = bpy.data.materials["red"].node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value
@@ -331,7 +302,7 @@ def normal(nodes, links, fur=False):
     vt = nodes.new("ShaderNodeVectorTransform")
     vt.vector_type = "NORMAL"; vt.convert_from = "WORLD"; vt.convert_to = "CAMERA"
     links.new(fur_normal_node(nodes, links) if fur else geo.outputs["Normal"], vt.inputs["Vector"])
-    # camera space: +x right, +y up, +z away from the viewer; store towards the viewer as +z
+    # Camera space to image axes.
     flip = nodes.new("ShaderNodeVectorMath"); flip.operation = "MULTIPLY"
     flip.inputs[1].default_value = (1, 1, -1)
     links.new(vt.outputs["Vector"], flip.inputs[0])
@@ -346,11 +317,11 @@ passes("hat")
 layer("tail")
 passes("tail")
 
-# ---------- plain lit render for the static page: both layers
+# Lit render for the static page.
 layer(None)
 scene.view_settings.view_transform = "Standard"
 assign(bpy.data.materials["red"], bpy.data.materials["white"])
-# matte fur, no reflection, the stock fur detail (in memory only: the file isn't saved)
+# Matte fur (in memory only).
 wnt = bpy.data.materials["white"].node_tree
 bsdf = wnt.nodes["Principled BSDF"]
 if NAME_ON_BAND:

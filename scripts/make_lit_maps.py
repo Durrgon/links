@@ -1,13 +1,5 @@
 """Pack the frame masks into one RGBA texture per frame, for the live-lit page (js/lit.js).
 
-    R = runes (raised metal)     G = carved lines (edges and grooves round runes)
-    B = the band's edge lines    A = shape (everything drawn)
-
-Same framing as the static images, so js/lit.js draws them where the static ring and
-border are. The stone grain is made in the shader (in screen space, so the border's
-repeats stay seamless).
-
-Make the masks first:
     python scripts/make_avatar_frame.py --masks
     python scripts/make_rune_border.py --masks
 Then:  python scripts/make_lit_maps.py
@@ -26,7 +18,7 @@ FRAMES = {  # output name: (mask prefix, size in px)
 
 
 def pack(prefix, size, out):
-    # the ring has no grooves round its runes, so its lines mask is all edges
+    # The ring's lines mask is all edges.
     edges = "edges" if (MASKS / f"{prefix}-edges.png").exists() else "lines"
     channels = [MASKS / f"{prefix}-{name}.png" for name in ("runes", "lines", edges, "shape")]
     subprocess.run(["magick", *map(str, channels), "-resize", f"{size}x{size}!",

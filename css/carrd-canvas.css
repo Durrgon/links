@@ -288,9 +288,7 @@
         position: relative;
         z-index: 2;
 
-        /* The card used to be shrunk with zoom: .7. The root font sizes below are
-           scaled by 0.7 instead (everything here is in rem/em), because Firefox
-           draws border-image wrongly inside a zoomed element. */
+        /* Scaled by 0.7 here: Firefox draws border-image wrongly with zoom. */
         min-height: var(--viewport-height);
     }
 
@@ -316,7 +314,7 @@
     }
 
     .--site-bg {
-        overflow: hidden;          /* the cover-scaled picture can be larger than the screen */
+        overflow: hidden;          /* The picture can be larger than the screen. */
         background-attachment: scroll;
         height: var(--background-height);
         left: 0px;
@@ -331,8 +329,7 @@
         width: 100vw
     }
 
-    /* the background fills the screen at any size: scaled to cover and cropped, centred
-       across, anchored at the top (js/lit.js works out the same placement) */
+    /* Cover the screen, anchored at the top. */
     .bg-video {
         display: block;
         width: 100%;
@@ -685,9 +682,7 @@
         }
     }
 
-    /* Fit the card to the window height, so short windows don't scroll a little:
-       on computers the font (which sizes the whole card) is the usual size for
-       the window width, or smaller when the window is too short for it. */
+    /* Shrink the card to fit short windows. */
     @media screen and (min-width:737px) {
         html,
         .canvas-wrapper {
@@ -709,15 +704,9 @@
         }
     }
 
-    /* Phones (narrow screens, and touch screens in landscape): the card fills the screen edge to edge (border along the screen's edges),
-       exactly the visible height with its contents at the top, a lighter see-through
-       background, and text sized from the width (capped by the height so short phones
-       don't scroll). */
+    /* Phones: the card fills the visible screen. */
     @media screen and (max-width:736px), screen and (max-height:500px) and (pointer:coarse) {
-        /* Portrait: the card's contents are ~55 of these units tall; 1.7svh keeps them
-           inside the visible height even with the browser's toolbars showing (vh can be
-           the height without them; browsers without svh use the vh line). Landscape: too
-           short for that, so the text keeps its size and the contents scroll in the card. */
+        /* Portrait fits the visible height; landscape scrolls inside the card. */
         html,
         .canvas-wrapper {
             font-size: max(9px, min(10.5pt, 3.6vw, 1.7vh));
@@ -732,8 +721,7 @@
             width: 100%
         }
 
-        /* the page itself never scrolls (the card does, inside its border); this also keeps
-           the browser's toolbar from hiding and changing the visible height */
+        /* Only the card scrolls, so the toolbar stays put. */
         html,
         body {
             height: 100%;
@@ -747,8 +735,7 @@
             width: 100%
         }
 
-        /* exactly the visible screen: the border stays on the screen's edges and the
-           contents scroll inside it if they don't fit (landscape, say) */
+        /* Exactly the visible screen. */
         .--container-component.--instance-container02 {
             height: 100vh;
             height: 100dvh;
@@ -759,7 +746,7 @@
             background-color: rgba(56, 57, 71, 0.45);
             border-radius: 0;
             box-shadow: none;
-            align-items: flex-start      /* banner right under the top border, spare space below */
+            align-items: flex-start      /* Banner at the top. */
         }
     }
 

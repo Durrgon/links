@@ -1,27 +1,14 @@
-"""Draw images/rune-border.svg: a 9-slice rune band for CSS border-image.
-
-The image is a square: four corner pieces and, between them, one tile of the
-stone band on each side (one pass of the inscription, with carved edges). CSS
-repeats the side tiles around any box:
-
-    border: 1.1rem solid transparent;
-    border-image: url(images/rune-border.svg) 26 round;   /* 26 = BAND; or the Blender
-                                                            render: rune-border.webp 104 */
-
-The runes run clockwise round the box with their tops facing outward. Each tile
-is seamless (the stone grain is stitched), so any number of repeats joins up.
+"""Draw images/rune-border.svg.
 
 Usage: python scripts/make_rune_border.py [--masks] [--psd]
        python scripts/make_rune_border.py --finish <blender render.png> <out.webp>
-         (copies the top strip to all sides so the lighting matches; use for every render)
        --masks: Blender masks (see the end); --psd: export art/bind-rune.psd to edit
 """
 from pathlib import Path
 
 from make_avatar_frame import RUNES  # same rune shapes as the avatar ring
 
-# With flat, heavier strokes the parallel branches of ᚨ and ᚠ nearly touch and leave a
-# hairline gap, so on the border their second branch sits a little lower.
+# Lower the second branch to avoid a hairline gap.
 RUNES = {**RUNES, "ᚨ": "M1,0V12M1,0L5,3M1,4.2L5,7.2", "ᚠ": "M1,0V12M1,4L5,0M1,8.2L5,4.2"}
 
 OUT = Path(__file__).resolve().parent.parent / "images" / "rune-border.svg"
@@ -38,20 +25,14 @@ GOLD = "#d2a54a"           # rune fill
 GOLD_EDGE = "#5a4317"      # dark rim under the gold, so it reads as inlaid
 LINE = 1.6
 EDGE = 1.4                 # how far the carved edge lines sit inside the band
-# Runes are drawn as tapered strokes, like chisel cuts: each straight stroke is a filled
-# shape, widest in the middle and narrowing to small rounded tips, so strokes just
-# overlap where they meet (no spikes from pointed joins, no blobs from round caps).
+# Tapered strokes, like chisel cuts.
 RUNE_W_MID = 1.7           # stroke width at its middle
 RUNE_W_END = 1.2           # stroke width at its ends
 RUNE_TIPS = "flat"         # "flat" (chisel-cut ends) or "round"
 RUNE_GROOVE = 0.9          # carved dark groove round each rune (lines mask), for contrast when small
 DOT_R = 1.4
 
-# Corner mark: the NAT bind rune, read from its own file so it can be edited in any
-# tool. Only its shape (alpha) is used; colours, outline and masks are made from it.
-# .svg: a 60 x 120 rune box (0,0 to 60,120) with a margin set by its viewBox (an
-#       element with id="guide" is ignored). .psd / .png: an image with that same framing, e.g.
-#       one exported with --psd.
+# Corner bind rune; only its shape is used.
 ART = Path(__file__).resolve().parent.parent / "art"
 BIND_RUNE_FILE = ART / "bind-rune.psd"     # edited in Photoshop; or ART / "bind-rune.svg"
 BIND_RUNE_HEIGHT = 12     # rune box height: the same as the runes (12)
@@ -81,8 +62,7 @@ def bind_rune_art():
     import base64
     import re
     import subprocess
-    # The SVG's viewBox gives the framing round the 60 x 120 rune box; a .psd/.png
-    # is taken to have the same framing (as --psd exports it).
+    # A .psd/.png needs the same framing as the SVG.
     vb_x, vb_y, vb_w, vb_h = map(float, re.search(
         r'viewBox="([^"]+)"', (ART / "bind-rune.svg").read_text(encoding="utf-8")).group(1).split())
     f = BIND_RUNE_HEIGHT / 120                     # file units -> corner units
@@ -97,7 +77,7 @@ def bind_rune_art():
         inner = re.sub(r"^.*?<svg[^>]*>|</svg>\s*$", "", text, flags=re.S)
         return (f'<svg x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" viewBox="{view_box}" '
                 f'preserveAspectRatio="none" overflow="visible">{inner}</svg>')
-    # .psd / .png: flatten to PNG and embed it
+    # Flatten to PNG and embed.
     source = f"{path}[0]" if path.suffix.lower() == ".psd" else str(path)
     png = subprocess.run(["magick", source, "png:-"], check=True, capture_output=True).stdout
     data = base64.b64encode(png).decode()
@@ -106,8 +86,7 @@ def bind_rune_art():
 
 
 def mark_filter(mode):
-    """Recolours the bind rune from its shape: gold with a dark rim (web), its outline
-    widened into the carved groove (lines mask), or plain white (other masks)."""
+    """Recolours the bind rune from its shape."""
     _, ink, gold, gold_edge = MODES[mode]
     head = (f'<filter id="mark" filterUnits="userSpaceOnUse" x="0" y="0" width="{BAND}" height="{BAND}" '
             f'color-interpolation-filters="sRGB">')
@@ -133,9 +112,7 @@ PSD_LAYERS = {  # element id in bind-rune.svg -> PSD layer name (bottom to top)
 
 
 def export_psd():
-    """art/bind-rune.psd from art/bind-rune.svg (transparent, 4x): one layer per rune
-    (PSD_LAYERS), stacked so together they make the bind rune. Elements with other ids
-    (or none) are left out, and so is the guide."""
+    """art/bind-rune.psd from art/bind-rune.svg (transparent, 4x)."""
     import re
     import subprocess
     import tempfile
@@ -153,14 +130,14 @@ def export_psd():
             subprocess.run(["magick", "-background", "none", "-density", "288", str(svg_file),
                             "-depth", "8", str(png_file)], check=True)
             layers.append((png_file, name))
-        # A PSD from ImageMagick: the first image is the merged view, the rest are the layers.
+        # The first image is the merged view; the rest are layers.
         merged = ["("] + [str(p) for p, _ in layers] + ["-background", "none", "-flatten", ")"]
         named = sum((["(", str(p), "-set", "label", n, ")"] for p, n in layers), [])
         subprocess.run(["magick", *merged, *named, "-depth", "8", str(out)], check=True)
     print("Wrote", out, f"({len(layers)} layers; set BIND_RUNE_FILE to it to use your edits)")
 
 
-# Colours per mode: the web SVG, or white-on-black masks for Blender.
+# Colours per mode.
 MODES = {  # mode: (stone, ink, gold, gold edge)
     "web": (STONE, INK, GOLD, GOLD_EDGE),
     "shape": ("#fff", "#fff", "#fff", "#fff"),
@@ -172,10 +149,7 @@ MODES = {  # mode: (stone, ink, gold, gold edge)
 
 
 def taper(d, w_mid=RUNE_W_MID, w_end=RUNE_W_END):
-    """A stroke path made of straight segments (absolute M, L, H, V) as filled, tapered
-    shapes: one per segment, straight sides widest in the middle, flat-cut (or rounded)
-    tips. Where strokes meet, the join is filled with the hull of their cut ends, so a
-    flat-cut apex (like ᛏ's arrow) comes out sharp instead of notched."""
+    """A stroke path made of straight segments (absolute M, L, H, V) as filled, tapered shapes."""
     import math
     import re
     out, x, y = [], 0.0, 0.0
@@ -231,15 +205,12 @@ def convex_hull(points):
 
 
 def rune_marks(mode="web"):
-    """The runes as tapered shapes. Web: gold with a thin dark rim. Masks: white; in the
-    lines mask they are widened by RUNE_GROOVE (#groove filter) into the carved groove."""
+    """The runes as tapered shapes."""
     _, ink, gold, gold_edge = MODES[mode]
     colour = ink if mode == "lines" else gold
     rim = f' stroke="{gold_edge}" stroke-width="0.6" paint-order="stroke"' if mode == "web" else ""
     out = []
-    # The closing ":" sits exactly on the seam, half at each end of the tile, so repeats
-    # show one divider between passes and every corner gets a divider on both sides
-    # (the halves at the strip ends land in the corner pieces).
+    # The last ":" is split across the seam, so dividers never double up.
     marks = [(0, ":")] + [((i + 1) * PITCH, ch) for i, ch in enumerate(TEXT)]
     for x, ch in marks:
         if ch == ":":
@@ -264,8 +235,7 @@ def svg(mode="web", scale=1):
       {rune_marks(mode)}
       </g>
     </g>"""
-    # Corner: outer sides are top and left. The edge lines turn the corner, and the
-    # NAT bind rune marks it, turned back upright whichever corner it is in.
+    # Corner piece with an upright bind rune.
     c = BAND / 2
     art = bind_rune_art()
 
@@ -281,7 +251,7 @@ def svg(mode="web", scale=1):
 
     tile = tile.replace(' id="tile"', "")
     place = [  # (piece, transform); each piece written out in full rather than reused with <use>.
-        # Corners first: the tiles' half dividers at their ends draw over the corners.
+        # Corners first, so the tile dividers draw over them.
         (corner(0), "translate(0,0)"),
         (corner(90), f"translate({S},0) rotate(90)"),
         (corner(180), f"translate({S},{S}) rotate(180)"),
@@ -316,8 +286,7 @@ MASK_SCALE = 4             # masks are S * 4 pixels square
 
 
 def write_masks():
-    """border-<shape|lines|runes|grain|edges>.png in art/frame-masks/ (for render_frame_blender.py
-    and scripts/make_lit_maps.py)."""
+    """border-<shape|lines|runes|grain|edges>.png in art/frame-masks/ (for render_frame_blender.py and scripts/make_lit_maps.py)."""
     import subprocess
     import tempfile
     MASK_DIR.mkdir(parents=True, exist_ok=True)
@@ -332,10 +301,7 @@ def write_masks():
 
 
 def finish_render(render, out):
-    """Make a Blender render of the border even on all four sides: the top strip is
-    copied, rotated, onto the right, bottom and left strips (a single light from one
-    side lights each strip's carving differently, and the metal reflects a different
-    part of the sky on each). Corners stay as rendered. Writes WebP (or PNG)."""
+    """Make a Blender render of the border even on all four sides."""
     import subprocess
     k = MASK_SCALE
     b, t, s = BAND * k, TILE * k, S * k

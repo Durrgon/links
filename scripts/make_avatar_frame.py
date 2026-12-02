@@ -1,12 +1,4 @@
-"""Draw images/avatar-frame.svg: a runestone-style serpent band around the avatar.
-
-A stone band circles the avatar with a red runic inscription carved along it,
-and the serpent's head (after the Urnes-style beasts on Viking-age runestones)
-bites its own tapering tail at the top. Runes are drawn as lines, so no runic
-font is needed.
-
-Writes both images/avatar-frame.svg (plain ring, used by the page) and
-images/avatar-frame-head.svg (the serpent biting its tail).
+"""Draw images/avatar-frame.svg.
 
 Usage: python scripts/make_avatar_frame.py [--masks]   (prints the sizes for css/main.css;
        --masks also writes art/frame-masks/*.png for Substance Painter or Blender)
@@ -30,7 +22,7 @@ STONE = "#a7adb4"          # light slate, before the grain darkens it a little
 LINE = 1.6                 # outline width
 TEXT = "ᚾᚨᛏᛏᚠᛟᛞᛞ:ᛞᚱᚨᚲᛟᚾ:ᚾᚨᛏᛏᚠᛟᛞᛞ:ᛞᚱᚨᚲᛟᚾ"
 
-# Elder Futhark letters as strokes in a 6 x 12 box (x right, y down); ":" is a word divider.
+# Elder Futhark runes in a 6 x 12 box; ":" divides words.
 RUNES = {
     "ᚾ": "M3,0V12M1,4L5,7",
     "ᚨ": "M1,0V12M1,0L5,3M1,3L5,6",
@@ -42,10 +34,9 @@ RUNES = {
     "ᚲ": "M5,2L1,6L5,10",
 }
 
-# Local coords for head and tail: +x runs clockwise along the band, the band is
-# y in [-13, 13], and -y points outward.
+# Local coords: +x runs clockwise, -y points outward.
 
-# Plain ring (the one the page uses): closed, no head or tail, 75% of the band width.
+# Plain ring, used by the page.
 PLAIN_BAND = BAND * 0.75          # share of the full band width
 PLAIN_R_OUT = R_IN + PLAIN_BAND
 PLAIN_R_MID = R_IN + PLAIN_BAND / 2
@@ -53,10 +44,7 @@ PLAIN_RUNE_SCALE = 0.85            # runes are 12 tall at full size
 PLAIN_RUNE_LINE = 1.4              # rune stroke width on the plain ring
 PLAIN_REPEATS = 2                  # times the inscription goes round
 
-# Head, at END, pointing clockwise. Urnes-style, drawn with sharp corners: long upper
-# jaw with a pointed tip and a hook curling up, short pointed lower jaw, a teardrop
-# eye pointed at the back, an angular jaw line, and a lappet ribbon that loops back
-# from the crown and crosses over the band.
+# Urnes-style serpent head.
 HEAD = ("M0,-13 C8,-14 14,-18 24,-18 C32,-18 38,-15 44,-11 L58,-6.5 "        # crown and upper jaw
         "L63,-3 L57,0 L46,-1 L32,1 "                                         # pointed snout, into the mouth
         "L44,4.5 L52,6 L56,10.5 L50,11 "                                     # lower jaw and its tip
@@ -73,7 +61,7 @@ LAPPET = ("M14,-16 C8,-27 -8,-29 -16,-21 C-22,-14 -21,4 -14,14 "
           "C-11,19 -5.5,20 -5,16 C-4.6,13 -8,12.6 -8.5,15")
 RIBBON_OUT, RIBBON_IN = 5.4, 2.2   # ribbon = wide ink line with a narrower stone line on top
 
-# Tail, at START, tapering back (local -x) into the head's mouth.
+# Tail, tapering into the mouth.
 TAIL = "M0,-13 C-10,-12 -20,-8 -28,-3 C-30.5,-1.5 -30.5,1.5 -28,3 C-20,8 -10,12 0,13"
 TAIL_LEN = 30
 BITE_AT = 40               # the tail tip sits this far along the head, between the jaws
@@ -125,8 +113,7 @@ def runes(plain=False):
 
 
 def grain_filter(fid, shadow, box=None):
-    # userSpaceOnUse over the whole drawing, so the effect never clips the shapes
-    # (a bounding-box region leaves out stroke widths and cuts off the band's edges).
+    # Whole-drawing region, so the filter never clips.
     x, y, w, h = box or (-PAD, -PAD, SIZE + 2 * PAD, SIZE + 2 * PAD)
     region = f'filterUnits="userSpaceOnUse" x="{x}" y="{y}" width="{w}" height="{h}"'
     funcs = "".join(f'<feFunc{c} type="linear" slope="0.35" intercept="0.75"/>' for c in "RGB")
@@ -214,13 +201,7 @@ def css_hint(name, full):
             f"{(full / 2 - R_IN) / full:.2%}, size {2 * R_IN / full:.2%}")
 
 
-# --- Masks for Substance Painter / Blender -----------------------------------------
-# White-on-black PNGs with exactly the same framing as the SVGs, so a texture made
-# from them drops into the page with the same CSS sizes:
-#   shape  everything drawn (use as opacity: outside and the avatar hole are black)
-#   stone  the stone areas (band, head, tail, lappet ribbon)
-#   lines  carved outlines and head details
-#   runes  runes and word dividers
+# Masks for Substance Painter / Blender, framed like the SVGs.
 MASK_DIR = OUT.parent.parent / "art" / "frame-masks"
 MASKS = {  # mask name -> colour for (stone, ink, runes)
     "shape": ("#fff", "#fff", "#fff"),

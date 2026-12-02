@@ -1,16 +1,6 @@
-"""Make a posable copy of the Santa hat: its own .blend with a bone chain down the tail.
+"""Make a posable copy of the Santa hat.
 
-Takes the "santa_hat(BLENDER)" object from D:/BlenderStuff/HouseScene/House-scene.blend
-(that file is never saved), stands it upright (Z up, lettering towards -Y, the front view
-scripts/render_santa_hat_blender.py uses) and adds "HatRig": a chain of TAIL_BONES bones
-from the hat's body to the pompom, with weights by distance to each bone (the band and the
-body stay on the fixed root bone; the pompom follows the last bone). POSE bends the chain.
-Saves D:/BlenderStuff/SantaHatRig/santa-hat-rig.blend; pose it there by hand if you like
-(Pose mode on HatRig), save, and re-run the render script, which reads the posed hat.
-
-Run from the repo root:
-  "G:/SteamLibrary/steamapps/common/Blender/blender.exe" -b "D:/BlenderStuff/HouseScene/House-scene.blend" \\
-      --python scripts/rig_santa_hat_blender.py
+  "G:/SteamLibrary/steamapps/common/Blender/blender.exe" -b "D:/BlenderStuff/HouseScene/House-scene.blend" --python scripts/rig_santa_hat_blender.py
 """
 import math
 import os
@@ -20,9 +10,7 @@ from mathutils import Euler, Matrix, Vector
 
 OUT = "D:/BlenderStuff/SantaHatRig/santa-hat-rig.blend"
 TAIL_BONES = 6
-# bend per tail bone, root end first (degrees, about each bone's own axes, which are lined
-# up with the front view: X tips it towards the viewer (+) or away (-), Z curls it within
-# the picture); the default swings the tail back so the pompom hangs behind the head
+# Bend per tail bone, in degrees, from the root.
 POSE = [(0, 0, 0), (-12, 0, -6), (-16, 0, -8), (-18, 0, -8), (-18, 0, -6), (-12, 0, 0)]
 
 src = bpy.data.objects["santa_hat(BLENDER)"]
@@ -35,7 +23,7 @@ mesh.transform(Euler((math.radians(90), 0, 0)).to_matrix().to_4x4())   # upright
 hat = bpy.data.objects.new("SantaHat", mesh)
 scene.collection.objects.link(hat)
 
-# ---------- pieces: the band and the pompom are the two white pieces (the wider is the band)
+# Find the band and pompom.
 white_index = [i for i, m in enumerate(mesh.materials) if m.name == "white"][0]
 parent = {}
 
@@ -71,7 +59,7 @@ band_top = max(p.z for p in band_pts)
 body_c = sum(band_pts, Vector()) / len(band_pts)
 body_c.z = band_top                            # the top of the band: where the cone starts
 
-# ---------- the tail's centre line: centroids of the red surface in shells round the pompom
+# Tail centre line.
 red = [i for i in range(len(co)) if i not in band and i not in pompom]
 L = (body_c - pom_c).length
 centre = []
@@ -84,11 +72,10 @@ for k in range(TAIL_BONES + 1):
     centre.append(sum(shell, Vector()) / len(shell) if shell else body_c.lerp(pom_c, 1 - f))
 centre[0] = body_c.copy()
 
-# ---------- armature
+# Armature.
 arm_data = bpy.data.armatures.new("HatRig")
 rig = bpy.data.objects.new("HatRig", arm_data)
-# bones can only be added in edit mode, which needs the active scene (the house scene, in
-# background mode): build them there, then move the rig to the hat's scene
+# Bones need the active scene; move the rig afterwards.
 bpy.context.scene.collection.objects.link(rig)
 bpy.context.view_layer.objects.active = rig
 bpy.ops.object.mode_set(mode="EDIT")
@@ -109,7 +96,7 @@ scene.collection.objects.link(rig)
 bones = ["Root"] + [f"Tail.{k + 1}" for k in range(TAIL_BONES)]
 
 
-# ---------- weights: by distance to each tail bone (two nearest, smoothly), the rest on Root
+# Weights: two nearest tail bones, the rest on Root.
 def seg_dist(p, a, b):
     ab = b - a
     t = max(0.0, min(1.0, (p - a).dot(ab) / ab.length_squared))
@@ -151,7 +138,7 @@ for name, (x, y, z) in zip(bones[1:], POSE):
     pb.rotation_mode = "XYZ"
     pb.rotation_euler = (math.radians(x), math.radians(y), math.radians(z))
 
-# ---------- keep only this scene and save it as its own file
+# Save this scene as its own file.
 for other in [s for s in bpy.data.scenes if s != scene]:
     bpy.data.scenes.remove(other)
 bpy.data.orphans_purge(do_recursive=True)

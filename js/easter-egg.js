@@ -1,9 +1,5 @@
-// Easter egg: three quick clicks (or taps) on the profile picture make it shake wildly in
-// place, bouncing in every direction with a hint of blur; three more stop it. The
-// gold circle round it doesn't move: the picture is clipped to a circle shifted back by
-// the same amount it moves, so only what's inside the circle jitters (at its own size; the
-// sliver it uncovers shows the dark disc behind it, css/main.css .avatar-frame::before). Ignores reduced motion on purpose (it only ever starts when asked for).
-// js/router.js loads this on every route.
+// Easter egg: three quick clicks on the avatar make it shake; three more stop it.
+// Ignores reduced motion on purpose, since it has to be asked for.
 (() => {
   "use strict";
   const SCALE = 1;          // the picture's size while shaking (1: as it is)
@@ -27,7 +23,7 @@
         const a = Math.random() * Math.PI * 2, d = reach * (0.35 + 0.65 * Math.random());
         const dx = Math.cos(a) * d, dy = Math.sin(a) * d;
         window.avatarShake = { x: dx, y: dy };   // js/lit.js shakes the Christmas bauble with it
-        // the circle that stays put on screen, in the picture's own (moved, scaled) space
+        // Keep the clip circle still while the picture moves.
         const r = Math.min(w, h) / 2 / SCALE;
         const cx = w / 2 - dx / SCALE, cy = h / 2 - dy / SCALE;
         Object.assign(pic.style, {

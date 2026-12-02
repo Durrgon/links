@@ -1,7 +1,6 @@
 name: Check route pages
 
-# The route folders (lit/index.html, ...) are generated from index.html by
-# scripts/build_routes.py; fail if someone edited index.html without regenerating them.
+# Fail if the route folders are out of date.
 on:
   push:
     paths: ["index.html", "lit/**", "static/**", "scripts/build_routes.py"]
