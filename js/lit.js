@@ -199,6 +199,8 @@
     let clock = null;
     let clockAt = -1e9;
     let lastTime = 0;
+    let shouldRestart = false;
+    let frameFailed = false;
 
     let bgVideoTex = null;
     let bgMaskTex = null;
@@ -451,29 +453,63 @@
     gl_Position = vec4(p / uCanvas * 2.0 - 1.0, 0.0, 1.0) * vec4(1, -1, 1, 1);
   }`;
 
-    function program(gl, vert, frag) {
-        const make = (type, src) => {
-            const shader = gl.createShader(type);
-
-            gl.shaderSource(shader, src);
-            gl.compileShader(shader);
-            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
-            return shader;
-        };
-
+    // Builds a program without freezing the page: asking for the result too early would wait for it.
+    function buildProgram(gl, vert, frag) {
+        const parallel = gl.getExtension("KHR_parallel_shader_compile");
         const shaderProgram = gl.createProgram();
         const findUniform = uniformName => gl.getUniformLocation(shaderProgram, uniformName);
 
-        gl.attachShader(shaderProgram, make(gl.VERTEX_SHADER, vert));
-        gl.attachShader(shaderProgram, make(gl.FRAGMENT_SHADER, frag));
+        const addShader = (type, source) => {
+            const shader = gl.createShader(type);
+
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            gl.attachShader(shaderProgram, shader);
+            return shader;
+        };
+
+        const shaders = [addShader(gl.VERTEX_SHADER, vert), addShader(gl.FRAGMENT_SHADER, frag)];
+
         gl.linkProgram(shaderProgram);
-        if (!gl.getProgramParameter(shaderProgram, gl.LINK_STATUS)) {
-            throw new Error(gl.getProgramInfoLog(shaderProgram));
-        }
-        gl.useProgram(shaderProgram);
-        gl.bindVertexArray(gl.createVertexArray());
-        return new Proxy({}, {
-            get: (cache, uniformName) => cache[uniformName] ?? (cache[uniformName] = findUniform(uniformName)),
+
+        // Firefox has no parallel compile extension; a fence passes once the build before it is done.
+        const fence = parallel ? null : gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+
+        const fencePassed = () => {
+            // Without a little drawing, Firefox notices the fence a second late.
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.flush();
+            return gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED;
+        };
+
+        const isBuilt = () => parallel
+            ? gl.getProgramParameter(shaderProgram, parallel.COMPLETION_STATUS_KHR)
+            : !fence || fencePassed();
+
+        const finish = () => {
+            if (fence) gl.deleteSync(fence);
+            if (!gl.getProgramParameter(shaderProgram, gl.LINK_STATUS)) {
+                throw new Error(shaders.map(shader => gl.getShaderInfoLog(shader)).join("\n")
+                    + gl.getProgramInfoLog(shaderProgram));
+            }
+            gl.useProgram(shaderProgram);
+            gl.bindVertexArray(gl.createVertexArray());
+            return new Proxy({}, {
+                get: (cache, uniformName) => cache[uniformName] ?? (cache[uniformName] = findUniform(uniformName)),
+            });
+        };
+
+        gl.flush();
+        return new Promise((done, fail) => {
+            const check = () => {
+                if (!gl.isContextLost() && !isBuilt()) {
+                    setTimeout(check, 30);
+                    return;
+                }
+                try { done(finish()); } catch (error) { fail(error); }
+            };
+
+            setTimeout(check, 0);
         });
     }
 
@@ -887,13 +923,6 @@
     outColor = vec4(col * m.a, m.a);
   }`;
 
-    try {
-        uniforms = program(gl, QUAD_VERT, FRAME_FRAG);
-    } catch (error) {
-        console.warn("lit.js: shader failed, keeping the static version", error);
-        giveUp();
-        return;
-    }
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
@@ -959,15 +988,8 @@
     outColor = vec4(col, 1.0);
   }`;
 
-    function initNight(maskImg) {
-        if (!backgroundGl) return;
-        try {
-            backgroundUniforms = program(backgroundGl, QUAD_VERT, SCENE_FRAG);
-        } catch (error) {
-            console.warn("lit.js: night shader failed", error);
-            bgBroken = true;
-            return;
-        }
+    function initNight(maskImg, builtUniforms) {
+        backgroundUniforms = builtUniforms;
         bgMaskTex = newTexture(backgroundGl, maskImg);
         bgVideoTex = newTexture(backgroundGl, null);
 
@@ -1025,6 +1047,15 @@
     const bgVideoReady = () => (video.readyState >= 2 && video.currentSrc) || bgPosterUploaded
         || (poster.complete && poster.naturalWidth);
 
+    // Wait for the video's first frame, where one will play (phones only get the picture).
+    const VIDEO_WAIT_MS = 1200;
+
+    const expectsVideo = video &&
+        [...video.querySelectorAll("source")].some(source => matchMedia(source.media).matches);
+
+    const videoSettled = () => !expectsVideo || video.readyState >= 2
+        || video.networkState === HTMLMediaElement.NETWORK_NO_SOURCE || performance.now() > VIDEO_WAIT_MS;
+
     function uploadBackground(source) {
         const { TEXTURE_2D, RGBA, UNSIGNED_BYTE } = backgroundGl;
         backgroundGl.texImage2D(TEXTURE_2D, 0, RGBA, RGBA, UNSIGNED_BYTE, source);
@@ -1038,7 +1069,7 @@
 
         // Tell router.js the background is ready.
         const decided = settings.light !== "video" || bgBroken ||
-            (backgroundUniforms && (!isGraded || bgVideoReady()));
+            (backgroundUniforms && videoSettled() && (!isGraded || bgVideoReady()));
 
         if (decided && !bgSignalled) {
             bgSignalled = true;
@@ -1361,7 +1392,8 @@
     sampler.height = SAMPLE_HEIGHT;
 
     function sampleScene(time) {
-        if (time - lastSample < 100) return;
+        // Reading the video is slow, and its light eases over seconds; the camera needs to be quicker.
+        if (time - lastSample < (cameraState.stream ? 100 : 400)) return;
         lastSample = time;
         const playing = video && video.readyState >= 2 && (video.currentSrc || video.srcObject);
         const source = playing ? video : poster.complete && poster.naturalWidth ? poster : null;
@@ -1639,6 +1671,7 @@
         try {
             if (!shouldSave) {
                 localStorage.removeItem("lit-last-bg");
+                localStorage.removeItem("lit-last-bg-tone");
                 return;
             }
 
@@ -1674,7 +1707,14 @@
     setInterval(saveScene, 5000);
 
     function updateIntro(time) {
-        if (introStart === null) introStart = time;
+        if (introStart === null) {
+            // Starts once the background is up, so the light never jumps back.
+            if (!bgSignalled) {
+                intro.glide = reduceMotion || introFrom ? 1 : 0;
+                return;
+            }
+            introStart = time;
+        }
         if (introFrom && time === introStart) {
             const sceneWeights = weightsAt(sceneHour());
             const distance = name => Math.abs(sceneWeights[name] - introFrom[name]);
@@ -1803,7 +1843,73 @@
         gl.uniform3f(uniforms.uView, viewVector[0] / length, viewVector[1] / length, viewVector[2] / length);
     }
 
+    // Draws the background alone until the card's lighting is built.
+    function backgroundFrame(time) {
+        if (uniforms) return;
+        updateWeights(time);
+        drawScene(time);
+        requestAnimationFrame(backgroundFrame);
+    }
+
+    // Back on the page: compare the scene last shown with the current one.
+    function checkScene() {
+        const CHANGED = 0.05;
+
+        if (document.hidden || shownHour === null) return;
+        const shown = weightsAt(shownHour);
+
+        estimateSunTimes();
+        const current = weightsAt(sceneHour());
+        const differs = name => Math.abs(current[name] - shown[name]) > CHANGED;
+
+        shouldRestart = differs("golden") || differs("night");
+    }
+
+    // Start the lighting over at the current time, nothing eased or left over.
+    function restartLighting() {
+        shouldRestart = false;
+        if (gl.isContextLost() || (backgroundGl && backgroundGl.isContextLost())) {
+            reloadPage();
+            return;
+        }
+        shownHour = null;
+        lastSample = -1e9;
+        sampled = false;
+        settled = false;
+        bgPosterUploaded = false;
+
+        // A new drawing buffer, in case the browser kept the old picture.
+        canvas.width = canvas.height = 0;
+        backgroundCanvas.width = backgroundCanvas.height = 0;
+    }
+
+    // The graphics are gone for good: only a reload brings them back. Once a minute at most.
+    function reloadPage() {
+        const RELOAD_GAP_MS = 60000;
+
+        try {
+            if (Date.now() - (+sessionStorage.getItem("lit-reloaded") || 0) < RELOAD_GAP_MS) return;
+            sessionStorage.setItem("lit-reloaded", Date.now());
+        } catch (error) { return; }
+        location.reload();
+    }
+
+    document.addEventListener("visibilitychange", checkScene);
+
+    // One failed frame must not stop the ones after it.
     function frame(time) {
+        requestAnimationFrame(frame);
+        try {
+            if (shouldRestart) restartLighting();
+            drawFrame(time);
+            frameFailed = false;
+        } catch (error) {
+            if (!frameFailed) console.warn("lit.js: a frame failed", error);
+            frameFailed = true;
+        }
+    }
+
+    function drawFrame(time) {
         updateIntro(time);
         applyTilt(time);
         updateWeights(time);
@@ -1913,9 +2019,7 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
             revealed = true;
             canvas.style.opacity = "1";
             document.documentElement.classList.remove("loading", "lit-pending");
-            introStart = null;
         }
-        requestAnimationFrame(frame);
     }
 
     // --- Gold decals: buttons, title and subtitle ---
@@ -2591,7 +2695,28 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
         clock = panelElement.querySelector("[data-clock]");
     }
 
-    Promise.all([loadImage(BORDER.src), loadImage(RING.src)]).then(([borderImage, ringImage]) => {
+    const skyMask = video && loadImage(SKY_MASK);        // fetched at once, with the frame's textures
+
+    // The background's program is small, so it goes first; the card's takes most of a second.
+    // Started together, both would be ready only when the slow one is.
+    const backgroundProgram = video && backgroundGl ? buildProgram(backgroundGl, QUAD_VERT, SCENE_FRAG) : null;
+    const buildFrame = () => buildProgram(gl, QUAD_VERT, FRAME_FRAG);
+    const frameProgram = Promise.resolve(backgroundProgram).then(buildFrame, buildFrame);
+
+    if (backgroundProgram) {
+        Promise.all([skyMask, backgroundProgram])
+            .then(([maskImage, builtUniforms]) => {
+                initNight(maskImage, builtUniforms);
+                requestAnimationFrame(backgroundFrame);
+            })
+            .catch(error => {
+                bgBroken = true;
+                console.warn("lit.js: no sky mask or night shader, no night mode", error);
+            });
+    }
+
+    Promise.all([loadImage(BORDER.src), loadImage(RING.src), frameProgram]).then(([borderImage, ringImage, built]) => {
+        uniforms = built;
         texBorder = newTexture(gl, borderImage);   // no mipmaps: its 9-slice repeats would show seams
         texRing = newTexture(gl, ringImage, gl.LINEAR, true);
 
@@ -2622,13 +2747,9 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
         document.documentElement.classList.add("lit");   // hide the static ring and border
 
         // the card and the canvas are shown together by frame() once everything has loaded
-        if (video) loadImage(SKY_MASK).then(initNight).catch(event => {
-            bgBroken = true;
-            console.warn("lit.js: no sky mask, no night mode", event);
-        });
         requestAnimationFrame(frame);
     }).catch(event => {
-        console.warn("lit.js: textures failed, keeping the static version", event);
+        console.warn("lit.js: textures or shader failed, keeping the static version", event);
         giveUp();
     });
 })();

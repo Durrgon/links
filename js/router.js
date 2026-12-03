@@ -4,7 +4,16 @@
     "use strict";
     const LIT = {
         scripts: ["js/lit.js"],
-        preload: [["js/lit.js", "script"], ["images/lit/border.png", "image"], ["images/lit/ring.png", "image"]],
+        // The background picture first, then what the lighting needs, then the weather.
+        preload: [
+            ["witcher-bg.jpg", "image", "high"],
+            ["js/lit.js", "script", "high"],
+            ["images/lit/sky-mask.png", "image", "high"],
+            ["images/lit/border.png", "image"],
+            ["images/lit/ring.png", "image"],
+            ["js/seasons.js", "script"],
+            ["js/easter-egg.js", "script"],
+        ],
         pending: "lit-pending",   // hides the static ring and border until js/lit.js has started
     };
 
@@ -24,6 +33,9 @@
     const config = ROUTES[name] || ROUTES[""];
     const home = new URL("./", document.baseURI).href;
 
+    // Show what there is after this long, ready or not.
+    const MAX_WAIT_MS = 6000;
+
     const waitForImage = src => new Promise(done => {
         const image = new Image();
 
@@ -36,11 +48,12 @@
 
     window.route = { name, flags: new Set(words), home, staticUrl: home + "static/" };
 
-    // Hide the card until everything it shows has loaded (3 s at most).
+    // Hide the card until everything it shows has loaded.
     html.classList.add("loading");
 
-    // Load order: placeholder, saved snapshot, live background, snow, then the card.
-    // The plain video stays hidden until then, so daylight never flashes first.
+    // Load order: background picture, video, lighting, weather, then the card.
+    // First visit (or last seen by day): the plain picture shows at once.
+    // Otherwise: the saved snapshot shows, and the plain picture stays hidden, so daylight never flashes first.
     let backgroundReady = null;
 
     if (config.pending) {
@@ -50,10 +63,18 @@
 
         const snapshot = readSaved("lit-last-bg");
         const savedColours = readSaved("lit-last-bg-tone");
+        let isDay = false;
         let placeholder = savedColours && /^[rgb(),\d]+$/.test(savedColours) ? savedColours : null;
+        let sceneWeights = null;
 
-        if (!placeholder) {
-            // No saved colours: use the last scene or the time of day.
+        // No saved scene: day, like the plain picture.
+        try { sceneWeights = JSON.parse(readSaved("lit-last-scene")); } catch (error) { }
+        if (!sceneWeights || !isFinite(sceneWeights.golden) || !isFinite(sceneWeights.night)) {
+            sceneWeights = { golden: 0, night: 0 };
+        }
+        isDay = sceneWeights.golden <= 0.004 && sceneWeights.night <= 0.004;
+        if (isDay || !placeholder) {
+            // No saved colours: use the last scene.
             const DAY = [
                 [128, 166, 201], [176, 196, 214], [167, 163, 156], [124, 118, 106],
                 [82, 86, 74], [58, 64, 52], [40, 45, 36], [26, 29, 23],
@@ -68,19 +89,6 @@
                 [11, 15, 36], [20, 26, 56], [35, 40, 74], [44, 46, 69],
                 [32, 34, 47], [21, 22, 29], [14, 15, 20], [8, 9, 12],
             ];
-
-            let sceneWeights = null;
-
-            try { sceneWeights = JSON.parse(readSaved("lit-last-scene")); } catch (error) { }
-            if (!sceneWeights || !isFinite(sceneWeights.golden) || !isFinite(sceneWeights.night)) {
-                const hour = new Date().getHours() + new Date().getMinutes() / 60;
-                const hoursFromSun = Math.min(Math.abs(hour - 7), Math.abs(hour - 18));
-
-                sceneWeights = {
-                    golden: Math.max(0, Math.min(1, 1.75 - hoursFromSun)),
-                    night: hour < 6 || hour > 19.5 ? 1 : 0,
-                };
-            }
 
             const goldenWeight = Math.min(1, sceneWeights.golden) * (1 - Math.min(1, sceneWeights.night));
             const nightWeight = Math.min(1, sceneWeights.night);
@@ -97,38 +105,60 @@
 
         const placeholderStyle = document.createElement("style");
 
-        placeholderStyle.textContent = `html.bg-wait .--site-bg { background: linear-gradient(${placeholder}) }
-      html.bg-wait .bg-video { visibility: hidden }\n`;
-        if (snapshot && snapshot.startsWith("data:image/")) {
-            placeholderStyle.textContent += `html.lit-pending .--site-bg::before, html.lit .--site-bg::before {
-          background: url("${snapshot}") 50% 0 / cover no-repeat;
-          opacity: 0; transition: opacity .5s ease-out }
-        html.scene-pre .--site-bg::before { opacity: 1; transition: none }
-        html.scene-pre:not(.scene-snap) .--site-bg::before { visibility: hidden }`;
-            html.classList.add("scene-pre");
-            const snapshotImage = new Image();
+        // The gradient is only for when there is no picture to show: never on a refresh.
+        const hasSnapshot = !isDay && snapshot && snapshot.startsWith("data:image/");
+        const picture = isDay ? "witcher-bg.jpg" : hasSnapshot ? snapshot : null;
+        const needsGradient = !picture || !readSaved("lit-last-scene");
 
-            snapshotImage.src = snapshot;
-            (snapshotImage.decode ? snapshotImage.decode() : Promise.resolve())
-                .then(() => html.classList.add("scene-snap"), () => { });
+        placeholderStyle.textContent =
+            `${needsGradient ? `html.bg-wait .--site-bg { background: linear-gradient(${placeholder}) }` : ""}
+      ${isDay ? "" : "html.bg-wait .bg-video { visibility: hidden }"}
+      .scene-picture { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 1;
+        object-fit: cover; object-position: 50% 0; opacity: 0; transition: opacity .5s ease-out }
+      html.scene-pre .scene-picture { opacity: 1; transition: none }
+`;
+        if (picture) {
+            const pictureElement = new Image();
+
+            // Decoded with the first paint; a CSS background would come a few frames late.
+            pictureElement.decoding = "sync";
+            pictureElement.fetchPriority = "high";
+            pictureElement.className = "scene-picture";
+            pictureElement.alt = "";
+            pictureElement.setAttribute("aria-hidden", "true");
+            pictureElement.onerror = () => pictureElement.remove();
+            pictureElement.src = picture;
+            html.classList.add("scene-pre");
+
+            const addPicture = () => {
+                const background = document.querySelector(".--site-bg");
+                if (background) background.append(pictureElement);
+                return !!background;
+            };
+
+            const watcher = new MutationObserver(() => { if (addPicture()) watcher.disconnect(); });
+
+            watcher.observe(html, { childList: true, subtree: true });
+            pictureElement.addEventListener("transitionend", () => pictureElement.remove());
         }
         document.head.append(placeholderStyle);
         html.classList.add("bg-wait");
 
-        // Wait for the live background, 3 s at most.
+        // Wait for the live background.
         backgroundReady = new Promise(done => {
             window.litBackgroundReady = done;
-            setTimeout(done, 3000);
+            setTimeout(done, MAX_WAIT_MS);
         });
         backgroundReady.then(() => html.classList.remove("bg-wait", "scene-pre"));
     }
     if (config.pending) html.classList.add(config.pending);
-    for (const [href, assetType] of config.preload || []) {
+    for (const [href, assetType, priority] of config.preload || []) {
         const preloadLink = document.createElement("link");
 
         preloadLink.rel = "preload";
         preloadLink.href = href;
         preloadLink.as = assetType;
+        if (priority) preloadLink.fetchPriority = priority;
         document.head.append(preloadLink);
     }
 
@@ -146,7 +176,7 @@
     setTimeout(() => {
         html.classList.remove("loading");
         if (config.pending && !html.classList.contains("lit")) html.classList.remove(config.pending);
-    }, 3000);
+    }, MAX_WAIT_MS);
 
     // Shared scripts first, then the route's own.
     document.addEventListener("DOMContentLoaded", () => {
