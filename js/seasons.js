@@ -84,7 +84,10 @@
 
     const snowStyle = makeElement("style", { textContent: `
         @keyframes snow-fall { from { transform: translateY(0) } to { transform: translateY(var(--tile)) } }
-        @keyframes snow-sway { from { transform: translateX(calc(-1 * var(--sway))) } to { transform: translateX(var(--sway)) } }
+        @keyframes snow-sway {
+            from { transform: translateX(calc(-1 * var(--sway))) }
+            to { transform: translateX(var(--sway)) }
+        }
         @media (prefers-reduced-motion: reduce) { .--site-bg [style*="snow-"] { animation: none !important } }`
     });
 
@@ -326,7 +329,7 @@
 
         // nothing to clear between gusts
         if (hasDrawn) context.clearRect(0, 0, canvasWidth, canvasHeight);
-        
+
         hasDrawn = false;
         if (state.leaves && !reduceMotion) {
             // the first one fairly soon
@@ -357,7 +360,7 @@
                 hasDrawn = true;
             }
         }
-        
+
         context.globalAlpha = 1;
     }
 

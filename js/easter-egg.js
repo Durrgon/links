@@ -4,9 +4,11 @@
     "use strict";
     const SCALE = 1;          // the picture's size while shaking (1: as it is)
     const REACH = 0.08;       // how far it can jump, as a share of its radius
+
     const start = () => {
         const frame = document.querySelector(".avatar-frame");
         const picture = frame && frame.querySelector(".avatar");
+
         if (!picture) return;
         let isShaking = false;
         let lastJolt = 0;
@@ -27,11 +29,14 @@
                 const distance = reach * (0.35 + 0.65 * Math.random());
                 const offsetX = Math.cos(angle) * distance;
                 const offsetY = Math.sin(angle) * distance;
+
                 window.avatarShake = { x: offsetX, y: offsetY };   // js/lit.js shakes the Christmas bauble with it
+
                 // Keep the clip circle still while the picture moves.
                 const clipRadius = Math.min(width, height) / 2 / SCALE;
                 const clipX = width / 2 - offsetX / SCALE;
                 const clipY = height / 2 - offsetY / SCALE;
+
                 Object.assign(picture.style, {
                     borderRadius: "0",
                     transform: `translate(${offsetX.toFixed(2)}px, ${offsetY.toFixed(2)}px) scale(${SCALE})`,
@@ -46,6 +51,7 @@
             if (event.button > 0) return;
             event.preventDefault();                       // quick clicks would select text
             const now = performance.now();
+
             recentTaps = recentTaps.filter(tapTime => now - tapTime < 650);
             recentTaps.push(now);
             if (recentTaps.length < 3) return;
@@ -54,6 +60,7 @@
             requestAnimationFrame(shake);
         });
     };
+
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
     else start();
 })();

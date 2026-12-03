@@ -2,38 +2,117 @@
 // The static images stay underneath as the fallback.
 (() => {
     "use strict";
+
+    // --- Constants ---
     const MAX_LIGHTS = 20;
+    const BALL_CORE = 0.35;
+
+    // The video (or its poster on phones) shrunk to this size, ~10 times a second.
+    const GRID_X = 4;
+    const GRID_Y = 3;
+    const SAMPLE_WIDTH = 32;
+    const SAMPLE_HEIGHT = 18;
+
+    const SKY_MASK = "images/lit/sky-mask.png";
+    const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
     const BORDER = { src: "images/lit/border.png", size: 944, slice: 104, tile: 736 };
     const RING = { src: "images/lit/ring.png" };
+
     const HAT = {
         color: "images/hat/santa-hat-color.png", shading: "images/hat/santa-hat-shading.png",
         tailColor: "images/hat/santa-hat-tail-color.png", tailShading: "images/hat/santa-hat-tail-shading.png"
     };
+
     // Hat tail: pivot, bend reach and resting turn (from make_santa_hat.py).
     const HAT_TAIL = { x: 0.1818, y: 0.6135, reach: 0.1459, rest: 3.27 };
-    const SKY_MASK = "images/lit/sky-mask.png";
+
+    // Light colours
+    const AMBIENT = [0.35, 0.36, 0.42];
+    const ENV = [0.62, 0.64, 0.70];
+    const GOLD_TINT = [1.18, 0.86, 0.64];
+    const NIGHT_TINT = [0.30, 0.38, 0.62];
+    const SUN_COL = [1.30, 0.78, 0.45];
+    const MOON_COL = [0.80, 0.88, 1.15];
 
     // sRGB, 0..1
     const STONES = {
         slate: [[0.35, 0.37, 0.40], [0.60, 0.62, 0.66]],
         blackslate: [[0.05, 0.055, 0.065], [0.16, 0.17, 0.19]],
     };
+
     const METALS = {
         gold: [1.0, 0.80, 0.45],
         silver: [0.92, 0.92, 0.94],
         red: [0.62, 0.10, 0.08],
     };
-    // Any stone or metal can be the band or the runes.
+
     // white: flat (almost no speckle), with a faint sheen
     const WHITE = { metal: 0.12, dark: [0.86, 0.86, 0.84], light: [0.92, 0.92, 0.90], spec: [1, 1, 1], rough: 0.45 };
-    const MATERIALS = Object.keys(STONES).concat(["white"], Object.keys(METALS));
-    function material(name) {
-        if (name === "white") return WHITE;
-        if (STONES[name]) return { metal: 0, dark: STONES[name][0], light: STONES[name][1], spec: [0.04, 0.04, 0.04], rough: 0.8 };
-        const colour = METALS[name] || METALS.gold;
-        const scaled = amount => colour.map(channel => channel * amount);
-        return { metal: 1, dark: scaled(0.3), light: scaled(0.6), spec: colour, rough: name === "red" ? 0.65 : 0.38 };
-    }
+
+    const ORNAMENTS = ["off", "glass", "peppermint", "dots", "bumpy", "portrait"];
+
+    const ORNAMENT_COLORS = {
+        red: [0.75, 0.05, 0.03], gold: [0.95, 0.62, 0.12], blue: [0.08, 0.22, 0.85],
+        purple: [0.45, 0.1, 0.8], green: [0.1, 0.6, 0.12]
+    };
+
+    // Per-style ornament settings; the panel can tune them.
+    const ORNAMENT_KEYS = ["ornamentOpacity", "ornamentHang", "ornamentBlend", "ornamentFadeFollow",
+        "ornamentFadeX", "ornamentFadeY", "ornamentFadeStart", "ornamentFadeEnd"];
+
+    const ORNAMENT_DEFAULTS = {
+        glass: { ornamentBlend: 1 },          // blend 1: solid, the fade does nothing
+        peppermint: {
+            ornamentBlend: 0.3, ornamentFadeX: 0.27, ornamentFadeY: 0.25,
+            ornamentFadeStart: 1.13, ornamentFadeEnd: 1.29
+        },
+        dots: {
+            ornamentOpacity: 0.72, ornamentBlend: 0.82, ornamentFadeX: 0.79, ornamentFadeY: 0.41,
+            ornamentFadeStart: 1.71, ornamentFadeEnd: 1.39
+        },
+        bumpy: {
+            ornamentBlend: 0.76, ornamentFadeX: 0.32, ornamentFadeY: 0.16,
+            ornamentFadeStart: 0.91, ornamentFadeEnd: 1.32
+        },
+        portrait: {},
+    };
+
+    const STILL = [[1.5, 1.0], [10, 1.5]];    // [turning speed °/s, seconds]: set down, held
+
+    const SOUTHERN_ZONES =
+        /^(Australia|Pacific\/(Auckland|Fiji)|America\/(Argentina|Santiago|Sao_Paulo|Montevideo|Asuncion))/;
+
+    const ZONES = {   // time zone: [latitude, longitude]
+        "America/New_York": [40.7, -74.0], "America/Toronto": [43.7, -79.4], "America/Chicago": [41.9, -87.6],
+        "America/Denver": [39.7, -105.0], "America/Phoenix": [33.4, -112.1], "America/Los_Angeles": [34.1, -118.2],
+        "America/Vancouver": [49.3, -123.1], "America/Anchorage": [61.2, -149.9], "Pacific/Honolulu": [21.3, -157.9],
+        "America/Halifax": [44.6, -63.6], "America/St_Johns": [47.6, -52.7], "America/Mexico_City": [19.4, -99.1],
+        "America/Bogota": [4.7, -74.1], "America/Lima": [-12.0, -77.0], "America/Santiago": [-33.4, -70.7],
+        "America/Sao_Paulo": [-23.5, -46.6], "America/Argentina/Buenos_Aires": [-34.6, -58.4],
+        "Europe/London": [51.5, -0.1], "Europe/Dublin": [53.3, -6.3], "Europe/Lisbon": [38.7, -9.1],
+        "Europe/Madrid": [40.4, -3.7], "Europe/Paris": [48.9, 2.4], "Europe/Brussels": [50.8, 4.4],
+        "Europe/Amsterdam": [52.4, 4.9], "Europe/Berlin": [52.5, 13.4], "Europe/Rome": [41.9, 12.5],
+        "Europe/Zurich": [47.4, 8.5], "Europe/Vienna": [48.2, 16.4], "Europe/Prague": [50.1, 14.4],
+        "Europe/Warsaw": [52.2, 21.0], "Europe/Stockholm": [59.3, 18.1], "Europe/Oslo": [59.9, 10.8],
+        "Europe/Copenhagen": [55.7, 12.6], "Europe/Helsinki": [60.2, 24.9], "Europe/Athens": [38.0, 23.7],
+        "Europe/Istanbul": [41.0, 29.0], "Europe/Kyiv": [50.5, 30.5], "Europe/Moscow": [55.8, 37.6],
+        "Atlantic/Reykjavik": [64.1, -21.9], "Africa/Cairo": [30.0, 31.2], "Africa/Lagos": [6.5, 3.4],
+        "Africa/Nairobi": [-1.3, 36.8], "Africa/Johannesburg": [-26.2, 28.0], "Asia/Dubai": [25.2, 55.3],
+        "Asia/Kolkata": [19.1, 72.9], "Asia/Bangkok": [13.8, 100.5], "Asia/Singapore": [1.35, 103.8],
+        "Asia/Jakarta": [-6.2, 106.8], "Asia/Manila": [14.6, 121.0], "Asia/Shanghai": [31.2, 121.5],
+        "Asia/Hong_Kong": [22.3, 114.2], "Asia/Taipei": [25.0, 121.6], "Asia/Seoul": [37.6, 127.0],
+        "Asia/Tokyo": [35.7, 139.7], "Australia/Perth": [-31.95, 115.9], "Australia/Adelaide": [-34.9, 138.6],
+        "Australia/Brisbane": [-27.5, 153.0], "Australia/Sydney": [-33.9, 151.2], "Australia/Melbourne": [-37.8, 145.0],
+        "Pacific/Auckland": [-36.85, 174.8],
+    };
+
+    const SCENE_HOURS = {
+        day: () => (sunTimes.rise + sunTimes.set) / 2,
+        sunset: () => sunTimes.set,
+        night: () => (sunTimes.set + 24 + sunTimes.rise) / 2 % 24,
+    };
+
+    // --- Settings and state ---
     const settings = {
         ring: { stone: "white", metal: "gold" },
         border: { stone: "blackslate", metal: "gold" },
@@ -78,76 +157,225 @@
         motion: true,              // phones: tilting the phone moves a light and the viewing angle
         tilt: false,               // WASD tilts the card (debugging)
     };
-    if (window.route && window.route.flags.has("goldedges")) settings.goldEdges = true;   // #goldedges
-    if (window.route && window.route.flags.has("stonering")) settings.ringEdge = false;   // #stonering
-    const ORNAMENTS = ["off", "glass", "peppermint", "dots", "bumpy", "portrait"];
-    const ORNAMENT_COLORS = {
-        red: [0.75, 0.05, 0.03], gold: [0.95, 0.62, 0.12], blue: [0.08, 0.22, 0.85],
-        purple: [0.45, 0.1, 0.8], green: [0.1, 0.6, 0.12]
+
+    const aim = { x: null, y: null };          // null = the card's centre
+    const pinned = { x: null, y: null };       // null = brightest spot of the video
+
+    // Experimental: use a camera as the background and light source.
+    const cameraState = { stream: null, status: "" };
+
+    // Mouse light: bright while moving, then fades.
+    const cursorGlow = { level: 0, last: 0 };
+
+    // Phone tilt works like a joystick that moves a ball of light.
+    // Neutral is the first reading, and resets once the phone is held still.
+    const motion = {
+        active: false, gx: 0, gy: 0, x: 0, y: 0, up: null, base: null,
+        ball: null, last: 0, smooth: null, rate: 0, calm: [0, 0], homing: 0
     };
-    // Per-style ornament settings; the panel can tune them.
-    const ORNAMENT_KEYS = ["ornamentOpacity", "ornamentHang", "ornamentBlend", "ornamentFadeFollow",
-        "ornamentFadeX", "ornamentFadeY", "ornamentFadeStart", "ornamentFadeEnd"];
-    const ORNAMENT_DEFAULTS = {
-        glass: { ornamentBlend: 1 },          // blend 1: solid, the fade does nothing
-        peppermint: {
-            ornamentBlend: 0.3, ornamentFadeX: 0.27, ornamentFadeY: 0.25,
-            ornamentFadeStart: 1.13, ornamentFadeEnd: 1.29
-        },
-        dots: {
-            ornamentOpacity: 0.72, ornamentBlend: 0.82, ornamentFadeX: 0.79, ornamentFadeY: 0.41,
-            ornamentFadeStart: 1.71, ornamentFadeEnd: 1.39
-        },
-        bumpy: {
-            ornamentBlend: 0.76, ornamentFadeX: 0.32, ornamentFadeY: 0.16,
-            ornamentFadeStart: 0.91, ornamentFadeEnd: 1.32
-        },
-        portrait: {},
-    };
-    const ornamentBase = Object.fromEntries(ORNAMENT_KEYS.map(key => [key, settings[key]]));
+
+    const tilt = { yaw: 0, pitch: 0 };
+    const held = new Set();
+
+    const keySources = [];      // screen positions of the key lights, for the guides
+
+    // Rects as laid out, without the tilt (the canvas gets the same tilt as the card).
+    const layout = new Map();
+
+    // Each is a mask on a 2D canvas, remade when its size changes.
+    // Text uses the browser's own layout, so it lines up exactly.
+    const decals = [];
+
+    const sunTimes = { rise: 6.5, set: 19.0, where: "" };
+    const weights = { golden: 0, night: 0 };
+    const intro = { e: 0, glide: 0 };           // eased progress: lighting, key-light glide
+    const moon = { u: 0.62, v: 0.08, up: 1 };  // placed along their paths by the hour
+    const sun = { u: 0.6, v: 0.35, up: 1 };     // up: 0 below the horizon .. 1 well above it
+    const path = { rise: { u: 0.1, v: 0.4 }, set: { u: 0.6, v: 0.45 }, apex: 0.08 };
+
+    let syncPanel = () => { };          // set by panel(): ticks the toggles to match settings
     let ornamentTuned = {};
-    try { ornamentTuned = JSON.parse(localStorage.getItem("lit-ornament-tuned")) || {}; } catch (error) { }
+    let revealed = false;
+    let clock = null;
+    let clockAt = -1e9;
+    let lastTime = 0;
+
+    let bgVideoTex = null;
+    let bgMaskTex = null;
+    let backgroundUniforms = null;
+    let bgPosterUploaded = false;
+    let bgSignalled = false;
+    let snapWanted = false;
+    let skyBottom = 0.45;
+
+    let shownHour = null;
+    let lastWeightsTime = 0;
+    let introStart = null;
+    let introFrom = null;               // last scene shown; the next load starts from it
+    let lastSample = -1e9;
+    let lastEase = 0;
+    let sampled = false;
+    let settled = false;
+
+    let uniforms;
+    let texAvatar = null;
+    let texBorder;
+    let texRing;
+    let texHat = null;
+    let texHatShading = null;
+    let texTail = null;
+    let texTailShading = null;
+
+    // --- Page elements ---
+    const video = document.querySelector(".bg-video");
+    const card = document.querySelector(".--site-main .--container-component.--instance-container02");
+    const ring = document.querySelector(".avatar-frame");
+    const banner = document.querySelector(".--instance-image01 .--frame>img");
+
+    const canvas = document.createElement("canvas");
+    const backgroundCanvas = document.createElement("canvas");
+
+    // Debug: solid ring = edge of the light, dashed ring = full strength.
+    const ballDot = document.createElement("div");
+
+    const sampler = document.createElement("canvas");
+    const poster = new Image();
+    const measureCtx = document.createElement("canvas").getContext("2d");
+
+    // --- Small helpers ---
+
+    // Layout viewport size: innerWidth shrinks on pinch zoom in Firefox for Android.
+    const viewW = () => document.documentElement.clientWidth || window.innerWidth;
+    const viewH = () => document.documentElement.clientHeight || window.innerHeight;
+
+    const camMirrored = () => settings.cameraFacing === "front";
+
+    const brightnessOf = ([red, green, blue]) => 0.299 * red + 0.587 * green + 0.114 * blue;
+    const warmLight = strength => [1.1 * strength, 1.05 * strength, 0.95 * strength];
+    const blank = () => [0.6, 0.6, 0.65];
+
+    const ease = (current, goal, amount) => current.forEach((value, channel) => {
+        current[channel] = value + (goal[channel] - value) * amount;
+    });
+
+    const smooth = (low, high, x) => {
+        const amount = Math.min(1, Math.max(0, (x - low) / (high - low)));
+        return amount * amount * (3 - 2 * amount);
+    };
+
+    const easeInOutCubic = progress =>
+        progress < 0.5 ? 4 * progress * progress * progress : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+
+    const easeOutCubic = progress => 1 - Math.pow(1 - progress, 3);
+    const twoDigits = number => String(Math.floor(number)).padStart(2, "0");
+    const formatHour = hour => `${twoDigits(hour)}:${twoDigits((hour % 1) * 60)}`;
+
+    const fontOf = ({ fontStyle, fontWeight, fontSize, fontFamily }) =>
+        `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`;
+
+    const loadImage = src => new Promise((resolve, reject) => {
+        const image = new Image();
+
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = src;
+    });
+
+    // --- These need variables from above ---
+    // Any stone or metal can be the band or the runes.
+    const MATERIALS = Object.keys(STONES).concat(["white"], Object.keys(METALS));
+
+    const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/.test(location.hostname) ||
+        location.protocol === "file:";
+
+    const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    // Intro: ease from daylight to the current scene.
+    const INTRO_MS = reduceMotion ? 400 : 2600;
+
+    const siteBg = video && video.closest(".--site-bg");
+    const guides = document.createElementNS(SVG_NAMESPACE, "svg");
+    const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, antialias: false });
+    const backgroundGl = backgroundCanvas.getContext("webgl2", { premultipliedAlpha: false, antialias: false });
+    const sctx = sampler.getContext("2d", { willReadFrequently: true });
+    const pointer = { x: viewW() * 0.3, y: viewH() * 0.2 };
+    const ornamentBase = Object.fromEntries(ORNAMENT_KEYS.map(key => [key, settings[key]]));
+
     const ornamentSettings = style =>
         Object.assign({}, ornamentBase, ORNAMENT_DEFAULTS[style], ornamentTuned[style]);
+
+    // eased values used for drawing
+    const scene = {
+        cells: Array.from({ length: GRID_X * GRID_Y }, blank),
+        keys: [{ u: 0.2, v: 0.15, col: [1, 1, 1] }, { u: 0.65, v: 0.1, col: [1, 1, 1] }],
+        ambient: AMBIENT.slice(),
+        env: ENV.slice(),
+    };
+
+    const target = JSON.parse(JSON.stringify(scene));
+
+    let introMs = INTRO_MS;
+    let bgBroken = !backgroundGl;
+
+    // --- Materials and ornaments ---
+    function material(name) {
+        if (name === "white") return WHITE;
+        if (STONES[name]) {
+            const [dark, light] = STONES[name];
+            return { metal: 0, dark, light, spec: [0.04, 0.04, 0.04], rough: 0.8 };
+        }
+
+        const colour = METALS[name] || METALS.gold;
+        const scaled = amount => colour.map(channel => channel * amount);
+        return { metal: 1, dark: scaled(0.3), light: scaled(0.6), spec: colour, rough: name === "red" ? 0.65 : 0.38 };
+    }
+
+    if (window.route && window.route.flags.has("goldedges")) settings.goldEdges = true;   // #goldedges
+    if (window.route && window.route.flags.has("stonering")) settings.ringEdge = false;   // #stonering
+    try { ornamentTuned = JSON.parse(localStorage.getItem("lit-ornament-tuned")) || {}; } catch (error) { }
+
     function applyOrnament(style) {
         if (style && style !== "off") Object.assign(settings, ornamentSettings(style));
     }
+
     function tuneOrnament(key, value) {
         const style = settings.ornament;
+
         if (style === "off" || !ORNAMENT_KEYS.includes(key)) return;
         (ornamentTuned[style] = ornamentTuned[style] || {})[key] = value;
         try { localStorage.setItem("lit-ornament-tuned", JSON.stringify(ornamentTuned)); } catch (error) { }
     }
+
     if (window.route) {
         const flags = window.route.flags;
+
         if (flags.has("ornament")) settings.ornament = "peppermint";
-        for (const ornamentStyle of ORNAMENTS) if (ornamentStyle !== "off" && flags.has(ornamentStyle)) settings.ornament = ornamentStyle;
+        settings.ornament = ORNAMENTS.slice(1).filter(style => flags.has(style)).pop() || settings.ornament;
         for (const colourName in ORNAMENT_COLORS) if (flags.has(colourName)) settings.ornamentColor = colourName;
+
         // In December, pick the hat or a random bauble, never the same twice in a row.
         const asked = flags.has("hat") || flags.has("nohat") || settings.ornament !== "off"
             || [...flags].some(word => word in ORNAMENT_COLORS);
+
         if (!asked && window.seasons && window.seasons.state.hat) {
-            let last = null;
-            try { last = localStorage.getItem("lit-last-look"); } catch (error) { }
             const pick = list => list[Math.floor(Math.random() * list.length)];
-            const baubles = ORNAMENTS.slice(1).flatMap(ornamentStyle => Object.keys(ORNAMENT_COLORS).map(colourName => ornamentStyle + ":" + colourName))
+            const colourNames = Object.keys(ORNAMENT_COLORS);
+            let last = null;
+
+            try { last = localStorage.getItem("lit-last-look"); } catch (error) { }
+
+            const baubles = ORNAMENTS.slice(1)
+                .flatMap(ornamentStyle => colourNames.map(colourName => ornamentStyle + ":" + colourName))
                 .filter(look => look !== last);
+
             const look = last !== "hat" && Math.random() < 0.5 ? "hat" : pick(baubles);
+
             if (look !== "hat") [settings.ornament, settings.ornamentColor] = look.split(":");
             try { localStorage.setItem("lit-last-look", look); } catch (error) { }
         }
     }
     applyOrnament(settings.ornament);
-    const aim = { x: null, y: null };          // null = the card's centre
-    const pinned = { x: null, y: null };       // null = brightest spot of the video
 
-    const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const video = document.querySelector(".bg-video");
-    const card = document.querySelector(".--site-main .--container-component.--instance-container02");
-    const ring = document.querySelector(".avatar-frame");
-
-    // Experimental: use a camera as the background and light source.
-    const cameraState = { stream: null, status: "" };
     async function setCamera(isOn) {
         if (!video) return;
         if (!isOn) {
@@ -170,11 +398,17 @@
         try {
             // Prefer the chosen camera.
             const mode = settings.cameraFacing === "front" ? "user" : "environment";
-            const cameraRequest = facing => ({ video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+
+            const cameraRequest = facing => ({
+                video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } },
+                audio: false,
+            });
+
             const stream = await navigator.mediaDevices.getUserMedia(cameraRequest({ exact: mode }))
                 .catch(error => error.name === "OverconstrainedError"
                     ? navigator.mediaDevices.getUserMedia(cameraRequest(mode))
                     : Promise.reject(error));
+
             if (!settings.camera) {
                 stream.getTracks().forEach(track => track.stop());
                 return;
@@ -184,22 +418,26 @@
             styleCamera();
             await video.play().catch(() => { });
             const facing = (stream.getVideoTracks()[0].getSettings() || {}).facingMode;
-            cameraState.status = `camera: on${facing ? ` (${facing === "user" ? "front" : facing === "environment" ? "back" : facing})` : ""}`;
+            const facingName = { user: "front", environment: "back" }[facing] || facing;
+
+            cameraState.status = `camera: on${facing ? ` (${facingName})` : ""}`;
         } catch (error) {
-            cameraState.status = `camera: ${error.name === "NotAllowedError" ? "permission refused" : error.name || "failed"}`;
+            const problem = error.name === "NotAllowedError" ? "permission refused" : error.name || "failed";
+
+            cameraState.status = `camera: ${problem}`;
             settings.camera = false;
             syncPanel();
         }
     }
+
     // Blur and scale up to hide soft edges; mirror the front camera.
-    const camMirrored = () => settings.cameraFacing === "front";
     function styleCamera() {
         const blur = settings.cameraBlur;
-        video.style.filter = blur > 0 ? `blur(${blur}px)` : "";
         const grow = 1 + Math.min(0.25, blur * 3 / Math.max(1, Math.min(video.offsetWidth, video.offsetHeight)));
+
+        video.style.filter = blur > 0 ? `blur(${blur}px)` : "";
         video.style.transform = `scale(${(camMirrored() ? -grow : grow).toFixed(3)}, ${grow.toFixed(3)})`;
     }
-    let syncPanel = () => { };          // set by panel(): ticks the toggles to match settings
 
     // --- Shared WebGL helpers ---
     const QUAD_VERT = `#version 300 es
@@ -216,25 +454,33 @@
     function program(gl, vert, frag) {
         const make = (type, src) => {
             const shader = gl.createShader(type);
+
             gl.shaderSource(shader, src);
             gl.compileShader(shader);
             if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
             return shader;
         };
+
         const shaderProgram = gl.createProgram();
+        const findUniform = uniformName => gl.getUniformLocation(shaderProgram, uniformName);
+
         gl.attachShader(shaderProgram, make(gl.VERTEX_SHADER, vert));
         gl.attachShader(shaderProgram, make(gl.FRAGMENT_SHADER, frag));
         gl.linkProgram(shaderProgram);
-        if (!gl.getProgramParameter(shaderProgram, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(shaderProgram));
+        if (!gl.getProgramParameter(shaderProgram, gl.LINK_STATUS)) {
+            throw new Error(gl.getProgramInfoLog(shaderProgram));
+        }
         gl.useProgram(shaderProgram);
         gl.bindVertexArray(gl.createVertexArray());
-        const findUniform = uniformName => gl.getUniformLocation(shaderProgram, uniformName);
-        return new Proxy({}, { get: (cache, uniformName) => cache[uniformName] ?? (cache[uniformName] = findUniform(uniformName)) });
+        return new Proxy({}, {
+            get: (cache, uniformName) => cache[uniformName] ?? (cache[uniformName] = findUniform(uniformName)),
+        });
     }
 
     // Mipmaps keep thin runes crisp when drawn small.
     function newTexture(gl, source, filter = gl.LINEAR, mipmap = false) {
         const texture = gl.createTexture();
+
         gl.bindTexture(gl.TEXTURE_2D, texture);
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
         gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
@@ -247,17 +493,6 @@
         return texture;
     }
 
-    const loadImage = src => new Promise((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.onerror = reject;
-        image.src = src;
-    });
-
-    // Layout viewport size: innerWidth shrinks on pinch zoom in Firefox for Android.
-    const viewW = () => document.documentElement.clientWidth || window.innerWidth;
-    const viewH = () => document.documentElement.clientHeight || window.innerHeight;
-
     function pictureInElement(boxWidth, boxHeight) {
         const imageWidth = video.videoWidth || poster.naturalWidth || 1920;
         const imageHeight = video.videoHeight || poster.naturalHeight || 1080;
@@ -266,30 +501,34 @@
         const pictureHeight = imageHeight * scale;
         return { left: (boxWidth - pictureWidth) * 0.5, top: 0, width: pictureWidth, height: pictureHeight };
     }
+
     function videoRect() {             // on screen, CSS px
         const videoBox = video && video.getBoundingClientRect();
+
         if (!videoBox || !videoBox.width) return { left: 0, top: 0, width: viewW(), height: viewH() };
         const picture = pictureInElement(videoBox.width, videoBox.height);
-        return { left: videoBox.left + picture.left, top: videoBox.top + picture.top, width: picture.width, height: picture.height };
+        return { ...picture, left: videoBox.left + picture.left, top: videoBox.top + picture.top };
     }
+
     const uvToScreen = (u, v) => {
         const videoBox = videoRect();
         return [videoBox.left + u * videoBox.width, videoBox.top + v * videoBox.height];
     };
 
     // --- Frame canvas: ring and rune border ---
-    const canvas = document.createElement("canvas");
     canvas.setAttribute("aria-hidden", "true");
+
     // Sized in px each frame: 100vh is too tall on phones.
     canvas.style.cssText = "position:fixed;left:0;top:0;pointer-events:none;z-index:10;" +
         "opacity:0;transition:opacity 90ms ease-out";   // fades in with the card (css/main.css)
-    const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, antialias: false });
+
     const giveUp = () => {                       // static stays
         document.documentElement.classList.remove("lit-pending", "loading");
         if (window.litBackgroundReady) window.litBackgroundReady();
     };
-    let revealed = false;
+
     let pageReady = !window.pageReady;
+
     if (window.pageReady) window.pageReady.then(() => { pageReady = true; });
     if (!gl) {
         giveUp();
@@ -648,7 +887,6 @@
     outColor = vec4(col * m.a, m.a);
   }`;
 
-    let uniforms;
     try {
         uniforms = program(gl, QUAD_VERT, FRAME_FRAG);
     } catch (error) {
@@ -660,23 +898,15 @@
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
     // --- Scene background: golden hour and night grading ---
-    const backgroundCanvas = document.createElement("canvas");
     backgroundCanvas.setAttribute("aria-hidden", "true");
     backgroundCanvas.style.cssText = "position:absolute;pointer-events:none;z-index:0;display:none";
-    const backgroundGl = backgroundCanvas.getContext("webgl2", { premultipliedAlpha: false, antialias: false });
-    let backgroundUniforms = null;
-    let bgVideoTex = null;
-    let bgMaskTex = null;
-    let bgPosterUploaded = false;
-    const moon = { u: 0.62, v: 0.08, up: 1 };  // placed along their paths by the hour
-    const sun = { u: 0.6, v: 0.35, up: 1 };     // up: 0 below the horizon .. 1 well above it
-    let skyBottom = 0.45;
-    const path = { rise: { u: 0.1, v: 0.4 }, set: { u: 0.6, v: 0.45 }, apex: 0.08 };
+
     // Sky position at fraction f of the trip (0 = rise, 1 = set).
     function bodyAt(fraction, body) {
         const lerp = (start, end) => start + (end - start) * fraction;
         const arc = Math.sin(Math.PI * fraction);
         const base = lerp(path.rise.v, path.set.v);
+
         body.u = lerp(path.rise.u, path.set.u);
         body.v = base + (path.apex - base) * Math.max(arc, 0) + Math.min(arc, 0) * 0.15;
         body.up = Math.min(1, Math.max(0, (arc + 0.05) / 0.25));
@@ -740,18 +970,28 @@
         }
         bgMaskTex = newTexture(backgroundGl, maskImg);
         bgVideoTex = newTexture(backgroundGl, null);
+
         // moon: near the top of the sky, centred on its upper part
         const maskCanvas = document.createElement("canvas");
+        const maskContext = maskCanvas.getContext("2d");
+
         maskCanvas.width = maskImg.width;
         maskCanvas.height = maskImg.height;
-        const maskContext = maskCanvas.getContext("2d");
         maskContext.drawImage(maskImg, 0, 0);
         const maskPixels = maskContext.getImageData(0, 0, maskCanvas.width, maskCanvas.height).data;
         let top = maskCanvas.height;
-        for (let i = 0; i < maskCanvas.width * maskCanvas.height; i++)
-            if (maskPixels[i * 4] > 230) top = Math.min(top, Math.floor(i / maskCanvas.width));
         let sumX = 0;
         let pixelCount = 0;
+
+        // Sun and moon paths; the sky mask hides them behind the mountains.
+        let bottom = 0;
+        let bottomX = 0;
+        let left = maskCanvas.width;
+        let leftY = 0;
+
+        for (let i = 0; i < maskCanvas.width * maskCanvas.height; i++)
+            if (maskPixels[i * 4] > 230) top = Math.min(top, Math.floor(i / maskCanvas.width));
+
         for (let y = top; y < Math.min(maskCanvas.height, top + maskCanvas.height * 0.12); y++)
             for (let x = 0; x < maskCanvas.width; x++) if (maskPixels[(y * maskCanvas.width + x) * 4] > 230) {
                 sumX += x;
@@ -761,14 +1001,11 @@
             moon.u = sumX / pixelCount / maskCanvas.width + 0.04;
             moon.v = top / maskCanvas.height + 0.09;
         }
-        // Sun and moon paths; the sky mask hides them behind the mountains.
-        let bottom = 0;
-        let bottomX = 0;
-        let left = maskCanvas.width;
-        let leftY = 0;
+
         for (let i = 0; i < maskCanvas.width * maskCanvas.height; i++) if (maskPixels[i * 4] > 230) {
             const y = Math.floor(i / maskCanvas.width);
             const x = i % maskCanvas.width;
+
             if (y >= bottom) {
                 bottom = y;
                 bottomX = x;
@@ -785,15 +1022,24 @@
         video.parentElement.append(backgroundCanvas);
     }
 
-    let bgSignalled = false;
-    let bgBroken = !backgroundGl;
     const bgVideoReady = () => (video.readyState >= 2 && video.currentSrc) || bgPosterUploaded
         || (poster.complete && poster.naturalWidth);
+
+    function uploadBackground(source) {
+        const { TEXTURE_2D, RGBA, UNSIGNED_BYTE } = backgroundGl;
+        backgroundGl.texImage2D(TEXTURE_2D, 0, RGBA, RGBA, UNSIGNED_BYTE, source);
+    }
+
     function drawScene(time) {
-        const isGraded = settings.light === "video" && backgroundUniforms && (weights.golden > 0.004 || weights.night > 0.004);
+        const isGraded = settings.light === "video" && backgroundUniforms &&
+            (weights.golden > 0.004 || weights.night > 0.004);
+
         backgroundCanvas.style.display = isGraded ? "block" : "none";
+
         // Tell router.js the background is ready.
-        const decided = settings.light !== "video" || bgBroken || (backgroundUniforms && (!isGraded || bgVideoReady()));
+        const decided = settings.light !== "video" || bgBroken ||
+            (backgroundUniforms && (!isGraded || bgVideoReady()));
+
         if (decided && !bgSignalled) {
             bgSignalled = true;
             if (isGraded) requestAnimationFrame(() => window.litBackgroundReady && window.litBackgroundReady());
@@ -803,18 +1049,23 @@
             if (snapWanted) snapshotScene(false);
             return;
         }
+
         // laid over the video inside the same parent, so it moves with the background's tilt shift
         const picture = pictureInElement(video.offsetWidth, video.offsetHeight);
+
         const drawBox = {
             left: video.offsetLeft + picture.left,
             top: video.offsetTop + picture.top,
             width: picture.width,
             height: picture.height,
         };
+
         const pixelRatio = Math.min(devicePixelRatio || 1, 2);
-        Object.keys(drawBox).forEach(side => { backgroundCanvas.style[side] = drawBox[side] + "px"; });
         const width = Math.round(drawBox.width * pixelRatio);
         const height = Math.round(drawBox.height * pixelRatio);
+        const playing = video.readyState >= 2 && video.currentSrc;
+
+        Object.keys(drawBox).forEach(side => { backgroundCanvas.style[side] = drawBox[side] + "px"; });
         if (backgroundCanvas.width !== width || backgroundCanvas.height !== height) {
             backgroundCanvas.width = width;
             backgroundCanvas.height = height;
@@ -822,11 +1073,10 @@
         backgroundGl.viewport(0, 0, width, height);
         backgroundGl.activeTexture(backgroundGl.TEXTURE0);
         backgroundGl.bindTexture(backgroundGl.TEXTURE_2D, bgVideoTex);
-        const playing = video.readyState >= 2 && video.currentSrc;
         if (playing) {
-            backgroundGl.texImage2D(backgroundGl.TEXTURE_2D, 0, backgroundGl.RGBA, backgroundGl.RGBA, backgroundGl.UNSIGNED_BYTE, video);
+            uploadBackground(video);
         } else if (!bgPosterUploaded && poster.complete && poster.naturalWidth) {
-            backgroundGl.texImage2D(backgroundGl.TEXTURE_2D, 0, backgroundGl.RGBA, backgroundGl.RGBA, backgroundGl.UNSIGNED_BYTE, poster);
+            uploadBackground(poster);
             bgPosterUploaded = true;
         }
         backgroundGl.activeTexture(backgroundGl.TEXTURE1);
@@ -848,105 +1098,93 @@
 
     // --- Time of day ---
     // Estimate sunrise and sunset from the time zone (no location needed).
-    const ZONES = {   // time zone: [latitude, longitude]
-        "America/New_York": [40.7, -74.0], "America/Toronto": [43.7, -79.4], "America/Chicago": [41.9, -87.6],
-        "America/Denver": [39.7, -105.0], "America/Phoenix": [33.4, -112.1], "America/Los_Angeles": [34.1, -118.2],
-        "America/Vancouver": [49.3, -123.1], "America/Anchorage": [61.2, -149.9], "Pacific/Honolulu": [21.3, -157.9],
-        "America/Halifax": [44.6, -63.6], "America/St_Johns": [47.6, -52.7], "America/Mexico_City": [19.4, -99.1],
-        "America/Bogota": [4.7, -74.1], "America/Lima": [-12.0, -77.0], "America/Santiago": [-33.4, -70.7],
-        "America/Sao_Paulo": [-23.5, -46.6], "America/Argentina/Buenos_Aires": [-34.6, -58.4],
-        "Europe/London": [51.5, -0.1], "Europe/Dublin": [53.3, -6.3], "Europe/Lisbon": [38.7, -9.1],
-        "Europe/Madrid": [40.4, -3.7], "Europe/Paris": [48.9, 2.4], "Europe/Brussels": [50.8, 4.4],
-        "Europe/Amsterdam": [52.4, 4.9], "Europe/Berlin": [52.5, 13.4], "Europe/Rome": [41.9, 12.5],
-        "Europe/Zurich": [47.4, 8.5], "Europe/Vienna": [48.2, 16.4], "Europe/Prague": [50.1, 14.4],
-        "Europe/Warsaw": [52.2, 21.0], "Europe/Stockholm": [59.3, 18.1], "Europe/Oslo": [59.9, 10.8],
-        "Europe/Copenhagen": [55.7, 12.6], "Europe/Helsinki": [60.2, 24.9], "Europe/Athens": [38.0, 23.7],
-        "Europe/Istanbul": [41.0, 29.0], "Europe/Kyiv": [50.5, 30.5], "Europe/Moscow": [55.8, 37.6],
-        "Atlantic/Reykjavik": [64.1, -21.9], "Africa/Cairo": [30.0, 31.2], "Africa/Lagos": [6.5, 3.4],
-        "Africa/Nairobi": [-1.3, 36.8], "Africa/Johannesburg": [-26.2, 28.0], "Asia/Dubai": [25.2, 55.3],
-        "Asia/Kolkata": [19.1, 72.9], "Asia/Bangkok": [13.8, 100.5], "Asia/Singapore": [1.35, 103.8],
-        "Asia/Jakarta": [-6.2, 106.8], "Asia/Manila": [14.6, 121.0], "Asia/Shanghai": [31.2, 121.5],
-        "Asia/Hong_Kong": [22.3, 114.2], "Asia/Taipei": [25.0, 121.6], "Asia/Seoul": [37.6, 127.0],
-        "Asia/Tokyo": [35.7, 139.7], "Australia/Perth": [-31.95, 115.9], "Australia/Adelaide": [-34.9, 138.6],
-        "Australia/Brisbane": [-27.5, 153.0], "Australia/Sydney": [-33.9, 151.2], "Australia/Melbourne": [-37.8, 145.0],
-        "Pacific/Auckland": [-36.85, 174.8],
-    };
-    const sunTimes = { rise: 6.5, set: 19.0, where: "" };
     function estimateSunTimes(date = new Date()) {
         let zone = "";
+
         try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (error) { /* none */ }
         const jan = new Date(date.getFullYear(), 0, 1).getTimezoneOffset();
         const jul = new Date(date.getFullYear(), 6, 1).getTimezoneOffset();
         const standard = Math.max(jan, jul);                      // minutes behind UTC, without DST
         let [lat, lon] = ZONES[zone] || [NaN, -standard / 4];      // 15° of longitude per hour
-        if (isNaN(lat)) lat = /^(Australia|Pacific\/(Auckland|Fiji)|America\/(Argentina|Santiago|Sao_Paulo|Montevideo|Asuncion))/.test(zone) ? -30 : 40;
+
+        if (isNaN(lat)) lat = SOUTHERN_ZONES.test(zone) ? -30 : 40;
+
         // sunrise equation (declination and equation of time: standard approximations)
         const radians = Math.PI / 180;
-        const day = (Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(date.getFullYear(), 0, 0)) / 864e5;
+        const today = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+        const day = (today - Date.UTC(date.getFullYear(), 0, 0)) / 864e5;
         const yearAngle = 2 * Math.PI / 365 * (day - 1);
-        const declination = 0.006918 - 0.399912 * Math.cos(yearAngle) + 0.070257 * Math.sin(yearAngle) - 0.006758 * Math.cos(2 * yearAngle)
-            + 0.000907 * Math.sin(2 * yearAngle) - 0.002697 * Math.cos(3 * yearAngle) + 0.00148 * Math.sin(3 * yearAngle);
+
+        const declination = 0.006918
+            - 0.399912 * Math.cos(yearAngle) + 0.070257 * Math.sin(yearAngle)
+            - 0.006758 * Math.cos(2 * yearAngle)
+            + 0.000907 * Math.sin(2 * yearAngle)
+            - 0.002697 * Math.cos(3 * yearAngle) + 0.00148 * Math.sin(3 * yearAngle);
+
         const eqTime = 229.18 * (0.000075 + 0.001868 * Math.cos(yearAngle) - 0.032077 * Math.sin(yearAngle)
             - 0.014615 * Math.cos(2 * yearAngle) - 0.040849 * Math.sin(2 * yearAngle));   // minutes
-        const cosHourAngle = (Math.sin(-0.833 * radians) - Math.sin(lat * radians) * Math.sin(declination)) / (Math.cos(lat * radians) * Math.cos(declination));
+
+        const cosHourAngle = (Math.sin(-0.833 * radians) - Math.sin(lat * radians) * Math.sin(declination))
+            / (Math.cos(lat * radians) * Math.cos(declination));
+
         const halfDay = Math.acos(Math.max(-1, Math.min(1, cosHourAngle))) / radians / 15;    // hours
         const noonUtc = 12 - lon / 15 - eqTime / 60;
         const noonLocal = noonUtc - date.getTimezoneOffset() / 60;                // today's offset (DST)
+        const zoneName = ZONES[zone] ? zone : (zone || "UTC offset") + " (rough)";
+
         // keep both inside the day, and leave room for golden hour even in polar summer/winter
         sunTimes.rise = Math.max(2, Math.min(11.5, noonLocal - halfDay));
         sunTimes.set = Math.min(22, Math.max(12.5, noonLocal + halfDay));
-        sunTimes.where = (ZONES[zone] ? zone : (zone || "UTC offset") + " (rough)") + ` ${lat.toFixed(0)}°, ${lon.toFixed(0)}°`;
+        sunTimes.where = `${zoneName} ${lat.toFixed(0)}°, ${lon.toFixed(0)}°`;
     }
+
     estimateSunTimes();
     setInterval(() => estimateSunTimes(), 30 * 60 * 1000);
 
-    const SCENE_HOURS = {
-        day: () => (sunTimes.rise + sunTimes.set) / 2,
-        sunset: () => sunTimes.set,
-        night: () => (sunTimes.set + 24 + sunTimes.rise) / 2 % 24,
-    };
-    const weights = { golden: 0, night: 0 };
     function sceneHour() {
         if (settings.scene === "custom") return settings.hour;
         if (settings.scene in SCENE_HOURS) return SCENE_HOURS[settings.scene]();
         const now = new Date();
         return now.getHours() + now.getMinutes() / 60;
     }
-    const smooth = (low, high, x) => {
-        const amount = Math.min(1, Math.max(0, (x - low) / (high - low)));
-        return amount * amount * (3 - 2 * amount);
-    };
+
     function weightsAt(hour) {
         const { rise, set } = sunTimes;
         const night = 1 - smooth(rise - 1.5, rise + 0.5, hour) + smooth(set + 0.25, set + 2, hour);
+
         // golden hour: full within 0.75 h of sunrise/sunset, gone 1.75 h away
         const near = Math.min(Math.abs(hour - rise), Math.abs(hour - set));
         const golden = 1 - smooth(0.75, 1.75, near);
         return { night: Math.min(1, Math.max(0, night)), golden };
     }
+
     // Glide to the scene hour, so the sun and moon move smoothly.
-    let shownHour = null;
-    let lastWeightsTime = 0;
     function updateWeights(time) {
         const deltaSeconds = Math.min(1, Math.max(0, (time - lastWeightsTime) / 1000));
-        lastWeightsTime = time;
         const goal = sceneHour();
-        if (shownHour === null) shownHour = goal;
-        const diff = ((goal - shownHour + 36) % 24) - 12;          // -12..12
-        shownHour = (shownHour + diff * (1 - Math.exp(-deltaSeconds * 2.2)) + 24) % 24;
-        const sceneWeights = weightsAt(shownHour);
+        const { rise, set } = sunTimes;
+        const night = 24 - (set - rise) + 1;                       // the moon is up a little longer
+
         // First visit starts as day; later ones start from the last scene.
         const startWeights = introFrom || { golden: 0, night: 0 };
-        weights.golden = cameraState.stream ? 0 : startWeights.golden + (sceneWeights.golden - startWeights.golden) * intro.e;
-        weights.night = cameraState.stream ? 0 : startWeights.night + (sceneWeights.night - startWeights.night) * intro.e;
-        const { rise, set } = sunTimes;
+
+        lastWeightsTime = time;
+        if (shownHour === null) shownHour = goal;
+        const diff = ((goal - shownHour + 36) % 24) - 12;          // -12..12
+
+        shownHour = (shownHour + diff * (1 - Math.exp(-deltaSeconds * 2.2)) + 24) % 24;
+        const sceneWeights = weightsAt(shownHour);
+
+        const easedWeight = name => cameraState.stream ? 0
+            : startWeights[name] + (sceneWeights[name] - startWeights[name]) * intro.e;
+
+        weights.golden = easedWeight("golden");
+        weights.night = easedWeight("night");
         bodyAt((shownHour - rise) / (set - rise), sun);
-        const night = 24 - (set - rise) + 1;                       // the moon is up a little longer
         bodyAt((((shownHour - (set - 0.5)) % 24) + 24) % 24 / night, moon);
     }
 
     // --- Lights ---
-    const pointer = { x: viewW() * 0.3, y: viewH() * 0.2 };
     addEventListener("pointermove", event => {
         pointer.x = event.clientX;
         pointer.y = event.clientY;
@@ -955,18 +1193,7 @@
     }, { passive: true });
     document.documentElement.addEventListener("pointerleave", () => { pointer.inside = false; });
 
-    // Mouse light: bright while moving, then fades.
-    const cursorGlow = { level: 0, last: 0 };
-    // Phone tilt works like a joystick that moves a ball of light.
-    // Neutral is the first reading, and resets once the phone is held still.
-    const motion = {
-        active: false, gx: 0, gy: 0, x: 0, y: 0, up: null, base: null,
-        ball: null, last: 0, smooth: null, rate: 0, calm: [0, 0], homing: 0
-    };
     window.litMotion = motion;                // js/seasons.js shifts snow and leaves with it
-    const STILL = [[1.5, 1.0], [10, 1.5]];    // [turning speed °/s, seconds]: set down, held
-    // Debug: solid ring = edge of the light, dashed ring = full strength.
-    const ballDot = document.createElement("div");
     ballDot.setAttribute("aria-hidden", "true");
     ballDot.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:21;display:none";
     ballDot.innerHTML =
@@ -974,66 +1201,90 @@
         `background:rgba(255,80,60,.85);box-shadow:0 0 0 2px #fff"></div>` +
         `<div data-outer style="position:absolute;border-radius:50%;border:2px solid rgba(255,80,60,.8)"></div>` +
         `<div data-inner style="position:absolute;border-radius:50%;border:2px dashed rgba(255,255,255,.6)"></div>`;
+
     function drawBallDot() {
         const ball = motion.ball;
         const isShown = settings.showBall && settings.motion && ball;
+        const circles = [["[data-outer]", settings.ballRadius], ["[data-inner]", settings.ballRadius * BALL_CORE]];
+
         ballDot.style.display = isShown ? "block" : "none";
         if (!isShown) return;
         ballDot.style.transform = `translate(${ball.x.toFixed(1)}px, ${ball.y.toFixed(1)}px)`;
-        for (const [selector, radius] of [["[data-outer]", settings.ballRadius], ["[data-inner]", settings.ballRadius * BALL_CORE]]) {
+        for (const [selector, radius] of circles) {
             const element = ballDot.querySelector(selector);
+
             element.style.left = element.style.top = -radius + "px";
             element.style.width = element.style.height = 2 * radius + "px";
         }
     }
+
     function onOrientation(event) {
         motion.events = (motion.events || 0) + 1;
         if (event.beta === null || event.gamma === null) return;
-        motion.raw = [event.gamma, event.beta];                // left/right, front/back, degrees
         const beta = event.beta * Math.PI / 180;
         const gamma = event.gamma * Math.PI / 180;
+
+        motion.raw = [event.gamma, event.beta];                // left/right, front/back, degrees
+
         // "up" in the phone's frame (x: right edge, y: top edge, z: out of the screen)
         motion.up = [-Math.sin(gamma) * Math.cos(beta), Math.sin(beta), Math.cos(gamma) * Math.cos(beta)];
         if (!motion.base) motion.base = motion.up.slice();
         motion.active = true;
     }
+
     function updateJoystick(deltaSeconds) {
         const upVector = motion.up;
         const base = motion.base;
+
         // How long the phone has been turning slowly.
-        const deg = (first, second) => Math.hypot(...first.map((value, axis) => value - second[axis])) * 180 / Math.PI;
+        const deg = (first, second) =>
+            Math.hypot(...first.map((value, axis) => value - second[axis])) * 180 / Math.PI;
+
         if (!motion.smooth) motion.smooth = upVector.slice();
         if (deltaSeconds > 0) {
             const prev = motion.smooth.slice();
             const smoothing = 1 - Math.exp(-deltaSeconds / 0.1);
+
             for (let i = 0; i < 3; i++) motion.smooth[i] += (upVector[i] - motion.smooth[i]) * smoothing;
-            motion.rate += (deg(motion.smooth, prev) / deltaSeconds - motion.rate) * (1 - Math.exp(-deltaSeconds / 0.25));
+            const turnRate = deg(motion.smooth, prev) / deltaSeconds;
+
+            motion.rate += (turnRate - motion.rate) * (1 - Math.exp(-deltaSeconds / 0.25));
         }
         STILL.forEach(([speed], i) => { motion.calm[i] = motion.rate < speed ? motion.calm[i] + deltaSeconds : 0; });
-        if (!motion.homing && deg(upVector, base) > 0.5 && STILL.some(([, seconds], i) => motion.calm[i] >= seconds)) {
+        const isCalm = STILL.some(([, seconds], i) => motion.calm[i] >= seconds);
+
+        if (!motion.homing && deg(upVector, base) > 0.5 && isCalm) {
             motion.homing = 0.6;
             motion.calm = [0, 0];                         // the next snap needs another calm spell
         }
         if (motion.homing > 0) {                        // snap neutral to here: ~0.2 s glide
             motion.homing = Math.max(0, motion.homing - deltaSeconds);
             const smoothing = 1 - Math.exp(-deltaSeconds / 0.07);
+
             for (let i = 0; i < 3; i++) base[i] += (upVector[i] - base[i]) * smoothing;
         }
+
         // Tilt away from neutral.
         const full = Math.sin(settings.ballRange * Math.PI / 180);
         let tiltX = -(upVector[0] - base[0]) / full;
         let tiltY = (upVector[1] - base[1]) / full;
+
         // turned sideways: the screen's axes are the phone's turned by the screen angle
-        const screenAngle = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * Math.PI / 180;
+        const screenDegrees = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+        const screenAngle = screenDegrees * Math.PI / 180;
+
         [tiltX, tiltY] = [
             tiltX * Math.cos(screenAngle) + tiltY * Math.sin(screenAngle),
             -tiltX * Math.sin(screenAngle) + tiltY * Math.cos(screenAngle),
         ];
+
         const length = Math.hypot(tiltX, tiltY);
         const soft = length > 1e-6 ? Math.tanh(length) / length : 1;
+
         motion.gx = tiltX * soft;
         motion.gy = tiltY * soft;
     }
+
     if ("DeviceOrientationEvent" in window) {
         if (typeof DeviceOrientationEvent.requestPermission === "function") {   // iOS asks on a tap
             addEventListener("touchend", function ask() {
@@ -1044,124 +1295,134 @@
         // Always listen; also ask where permission exists.
         addEventListener("deviceorientation", onOrientation);
     }
-    const BALL_CORE = 0.35;
+
     function motionLight(time) {
         if (!settings.motion || !motion.active) return null;
         const deltaSeconds = Math.min(0.05, Math.max(0, (time - (motion.last || time)) / 1000));
+
+        const viewWidth = viewW();
+        const viewHeight = viewH();
+        const stiffness = 140;
+        const damping = 2 * Math.sqrt(stiffness);       // critically damped, ~0.15 s
+
         motion.last = time;
         updateJoystick(deltaSeconds);
         motion.x += (motion.gx - motion.x) * 0.15;      // smooth out sensor jitter (viewing angle)
         motion.y += (motion.gy - motion.y) * 0.15;
-        const viewWidth = viewW();
-        const viewHeight = viewH();
+
         // A stiff spring moves the ball smoothly.
         const margin = Math.min(viewWidth, viewHeight) * 0.06;
         const targetX = viewWidth / 2 + motion.gx * (viewWidth / 2 - margin);
         const targetY = viewHeight / 2 + motion.gy * (viewHeight / 2 - margin);
+
         if (!motion.ball) motion.ball = { x: targetX, y: targetY, vx: 0, vy: 0 };
         const ball = motion.ball;
-        const stiffness = 140;
-        const damping = 2 * Math.sqrt(stiffness);       // critically damped, ~0.15 s
+
         ball.vx += (stiffness * (targetX - ball.x) - damping * ball.vx) * deltaSeconds;
         ball.vy += (stiffness * (targetY - ball.y) - damping * ball.vy) * deltaSeconds;
         ball.x += ball.vx * deltaSeconds;
         ball.y += ball.vy * deltaSeconds;
+
         // Spotlight straight down from 200 px.
         const lightStrength = 0.95 * settings.strength;
         const ballHeight = 200;
         const ballRadius = settings.ballRadius;
         return {
-            pos: [ball.x, ball.y, ballHeight], col: [1.1 * lightStrength, 1.05 * lightStrength, 0.95 * lightStrength], dir: [0, 0, -1],
-            cone: [Math.cos(Math.atan(ballRadius / ballHeight)), Math.cos(Math.atan(ballRadius * BALL_CORE / ballHeight))]
+            pos: [ball.x, ball.y, ballHeight],
+            col: warmLight(lightStrength),
+            dir: [0, 0, -1],
+            cone: [
+                Math.cos(Math.atan(ballRadius / ballHeight)),
+                Math.cos(Math.atan(ballRadius * BALL_CORE / ballHeight)),
+            ],
         };
     }
 
     function cursorLight(time) {
         const deltaSeconds = Math.min(0.1, Math.max(0, (time - cursorGlow.last) / 1000));
-        cursorGlow.last = time;
+
         const active = settings.cursor && settings.light !== "pointer" && pointer.inside &&
             performance.now() - (pointer.moved || -1e9) < 1500;
+
+        cursorGlow.last = time;
         cursorGlow.level += ((active ? 1 : 0) - cursorGlow.level) * (1 - Math.exp(-deltaSeconds * (active ? 8 : 2)));
         if (cursorGlow.level < 0.01) return null;
         const lightStrength = 0.9 * cursorGlow.level * settings.strength;
         return {
-            pos: [pointer.x, pointer.y, 150], col: [1.1 * lightStrength, 1.05 * lightStrength, 0.95 * lightStrength], dir: [0, 0, -1],
+            pos: [pointer.x, pointer.y, 150],
+            col: warmLight(lightStrength),
+            dir: [0, 0, -1],
             cone: [Math.cos(55 * Math.PI / 180), Math.cos(10 * Math.PI / 180)]
         };   // ~210 px pool, softish edge
     }
 
-    const AMBIENT = [0.35, 0.36, 0.42];
-    const ENV = [0.62, 0.64, 0.70];
-    const NIGHT_TINT = [0.30, 0.38, 0.62];
-    const MOON_COL = [0.80, 0.88, 1.15];
-    const SUN_COL = [1.30, 0.78, 0.45];
-    const GOLD_TINT = [1.18, 0.86, 0.64];
-
-    // The video (or its poster on phones) shrunk to SX x SY, ~10 times a second.
-    const GRID_X = 4;
-    const GRID_Y = 3;
-    const SAMPLE_WIDTH = 32;
-    const SAMPLE_HEIGHT = 18;
-    const poster = new Image();
     if (video && video.poster) poster.src = video.poster;
-    const sampler = document.createElement("canvas");
     sampler.width = SAMPLE_WIDTH;
     sampler.height = SAMPLE_HEIGHT;
-    const sctx = sampler.getContext("2d", { willReadFrequently: true });
-    const blank = () => [0.6, 0.6, 0.65];
-    const scene = {                       // eased values used for drawing
-        cells: Array.from({ length: GRID_X * GRID_Y }, blank),
-        keys: [{ u: 0.2, v: 0.15, col: [1, 1, 1] }, { u: 0.65, v: 0.1, col: [1, 1, 1] }],
-        ambient: AMBIENT.slice(),
-        env: ENV.slice(),
-    };
-    const target = JSON.parse(JSON.stringify(scene));
-    let lastSample = -1e9;
 
     function sampleScene(time) {
         if (time - lastSample < 100) return;
         lastSample = time;
         const playing = video && video.readyState >= 2 && (video.currentSrc || video.srcObject);
         const source = playing ? video : poster.complete && poster.naturalWidth ? poster : null;
+
         if (!source) return;
         let pixels;
+
         try {
             // the front camera is shown mirrored, so sample it mirrored too
             const flip = source === video && video.srcObject && camMirrored();
+
             sctx.setTransform(flip ? -1 : 1, 0, 0, 1, flip ? SAMPLE_WIDTH : 0, 0);
             sctx.drawImage(source, 0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT);
             pixels = sctx.getImageData(0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT).data;
         } catch (error) { return; }
+
         const colourAt = (x, y) => {
             const i = (y * SAMPLE_WIDTH + x) * 4;
             return [pixels[i] / 255, pixels[i + 1] / 255, pixels[i + 2] / 255];
         };
+
         // fill grid: average of each cell
         const cellWidth = SAMPLE_WIDTH / GRID_X;
         const cellHeight = SAMPLE_HEIGHT / GRID_Y;
         const sum = [0, 0, 0];
+
         for (let gridY = 0; gridY < GRID_Y; gridY++) for (let gridX = 0; gridX < GRID_X; gridX++) {
             const cellColour = [0, 0, 0];
+
             for (let y = gridY * cellHeight; y < (gridY + 1) * cellHeight; y++)
             for (let x = gridX * cellWidth; x < (gridX + 1) * cellWidth; x++) {
                 const pixel = colourAt(x, y);
-                for (let channel = 0; channel < 3; channel++) cellColour[channel] += pixel[channel] / (cellWidth * cellHeight);
+                for (let channel = 0; channel < 3; channel++) {
+                    cellColour[channel] += pixel[channel] / (cellWidth * cellHeight);
+                }
             }
             target.cells[gridY * GRID_X + gridX] = cellColour;
             for (let channel = 0; channel < 3; channel++) sum[channel] += cellColour[channel] / (GRID_X * GRID_Y);
         }
         target.ambient = sum.map((value, channel) => 0.22 + value * 0.55 + AMBIENT[channel] * 0.1);
         target.env = sum.map(value => 0.35 + value * 0.75);
+
         // Key lights: the two brightest, well-separated spots.
         const spots = [];
+
         for (let y = 0; y < SAMPLE_HEIGHT; y++) for (let x = 0; x < SAMPLE_WIDTH; x++) {
             const pixel = colourAt(x, y);
-            const brightness = 0.299 * pixel[0] + 0.587 * pixel[1] + 0.114 * pixel[2];
-            spots.push({ u: (x + 0.5) / SAMPLE_WIDTH, v: (y + 0.5) / SAMPLE_HEIGHT, col: pixel, score: brightness * (1.15 - 0.7 * y / SAMPLE_HEIGHT) });
+            const brightness = brightnessOf(pixel);
+
+            spots.push({
+                u: (x + 0.5) / SAMPLE_WIDTH,
+                v: (y + 0.5) / SAMPLE_HEIGHT,
+                col: pixel,
+                score: brightness * (1.15 - 0.7 * y / SAMPLE_HEIGHT),
+            });
         }
         spots.sort((first, second) => second.score - first.score);
         const keys = [spots[0]];
-        for (const candidate of spots) if (Math.hypot(candidate.u - keys[0].u, (candidate.v - keys[0].v) * 0.56) > 0.33) {
+        const isFarFromFirst = spot => Math.hypot(spot.u - keys[0].u, (spot.v - keys[0].v) * 0.56) > 0.33;
+
+        for (const candidate of spots) if (isFarFromFirst(candidate)) {
             keys.push(candidate);
             break;
         }
@@ -1169,17 +1430,14 @@
         sampled = true;
     }
 
-    const ease = (current, goal, amount) => current.forEach((value, channel) => { current[channel] = value + (goal[channel] - value) * amount; });
     // Ease slowly, so the light doesn't jump when the video loops.
-    let lastEase = 0;
-    let sampled = false;
-    let settled = false;
     function easeScene(time) {
         const deltaSeconds = Math.min(0.25, Math.max(0, (time - (lastEase || time)) / 1000));
-        lastEase = time;
         const slow = cameraState.stream ? 0.2 : 6;                 // seconds
         let easeAmount = 1 - Math.exp(-deltaSeconds / slow);
         let slowEaseAmount = 1 - Math.exp(-deltaSeconds / (slow * 2));
+
+        lastEase = time;
         if (sampled && !settled) {
             easeAmount = slowEaseAmount = 1;
             settled = true;
@@ -1187,6 +1445,7 @@
         scene.cells.forEach((cell, i) => ease(cell, target.cells[i], easeAmount));
         scene.keys.forEach((keyLight, i) => {
             const targetKey = target.keys[i];
+
             keyLight.u += (targetKey.u - keyLight.u) * slowEaseAmount;
             keyLight.v += (targetKey.v - keyLight.v) * slowEaseAmount;
             ease(keyLight.col, targetKey.col, easeAmount);
@@ -1223,7 +1482,6 @@
     }
 
     // Returns [{pos:[x,y,z] CSS px, col:[r,g,b], dir?, cone?}] and sets the fill/env.
-    const keySources = [];      // screen positions of the key lights, for the guides
     function lights(time) {
         keySources.length = 0;
         if (settings.light === "video") {
@@ -1232,33 +1490,54 @@
             const goldenWeight = weights.golden;
             const nightWeight = weights.night;
             const dayWeight = Math.max(0, 1 - goldenWeight - nightWeight);
-            const tintFor = channel => dayWeight + goldenWeight * GOLD_TINT[channel] * 0.85 + nightWeight * NIGHT_TINT[channel] * 0.35;
+
+            const tintFor = channel =>
+                dayWeight + goldenWeight * GOLD_TINT[channel] * 0.85 + nightWeight * NIGHT_TINT[channel] * 0.35;
+
             const mixCol = (value, channel) => value * value * tintFor(channel);
             const fillStrength = settings.strength * 1.6 / (GRID_X * GRID_Y);
+
             const sceneLights = scene.cells.map((cellColour, i) => {
                 const gridX = i % GRID_X;
                 const gridY = Math.floor(i / GRID_X);
                 const [x, y] = uvToScreen((gridX + 0.5) / GRID_X, (gridY + 0.5) / GRID_Y);
-                return { pos: place(x, y), col: cellColour.map((value, channel) => mixCol(value, channel) * fillStrength * 3) };
+                return {
+                    pos: place(x, y),
+                    col: cellColour.map((value, channel) => mixCol(value, channel) * fillStrength * 3),
+                };
             });
+
             const keyStrength = settings.strength * settings.key;
+
             // day: the two brightest spots of the video
             if (dayWeight > 0.01) scene.keys.forEach((keyLight, i) => {
-                const [x, y] = i === 0 && pinned.x !== null ? [pinned.x, pinned.y] : uvToScreen(keyLight.u, keyLight.v);
+                const isPinned = i === 0 && pinned.x !== null;
+                const [x, y] = isPinned ? [pinned.x, pinned.y] : uvToScreen(keyLight.u, keyLight.v);
+
                 keySources.push([x, y]);
-                const brightness = 0.299 * keyLight.col[0] + 0.587 * keyLight.col[1] + 0.114 * keyLight.col[2];
-                sceneLights.push(spot(x, y, keyLight.col.map(value => (0.5 * value + 0.5 * brightness) * keyStrength * (i ? 0.8 : 1.1) * dayWeight)));
+                const brightness = brightnessOf(keyLight.col);
+
+                const keyColour = keyLight.col.map(value =>
+                    (0.5 * value + 0.5 * brightness) * keyStrength * (i ? 0.8 : 1.1) * dayWeight);
+
+                sceneLights.push(spot(x, y, keyColour));
             });
+
             // golden hour: the low sun; night: the moon
             for (const [weight, body, colour] of [[goldenWeight, sun, SUN_COL], [nightWeight, moon, MOON_COL]]) {
                 const bodyWeight = weight * (0.25 + 0.75 * body.up);   // dimmer once it is behind the horizon
+
                 if (bodyWeight <= 0.01) continue;
-                const [x, y] = pinned.x !== null && dayWeight <= 0.01 ? [pinned.x, pinned.y] : uvToScreen(body.u, body.v);
+                const isPinned = pinned.x !== null && dayWeight <= 0.01;
+                const [x, y] = isPinned ? [pinned.x, pinned.y] : uvToScreen(body.u, body.v);
+
                 keySources.push([x, y]);
                 sceneLights.push(spot(x, y, colour.map(value => value * keyStrength * 1.1 * bodyWeight)));
             }
+
             const blend = (dayColour, goldColour, nightColour) => dayColour.map((value, channel) =>
                 value * dayWeight + goldColour[channel] * goldenWeight + nightColour[channel] * nightWeight);
+
             scene.ambient = blend(target.ambient, [0.32, 0.24, 0.22], [0.07, 0.09, 0.16]);
             scene.env = blend(target.env, [0.62, 0.46, 0.36], [0.18, 0.22, 0.34]);
             return sceneLights;
@@ -1267,14 +1546,17 @@
         ease(scene.env, ENV, 0.08);
         let x = pointer.x;
         let y = pointer.y;
+
         if (settings.light === "orbit" && !reduceMotion) {
             const angle = time / 4000;
+
             x = viewW() / 2 + Math.cos(angle) * viewW() * 0.35;
             y = viewH() / 2 + Math.sin(angle) * viewH() * 0.35;
         }
         keySources.push([x, y]);
         const lightStrength = settings.strength;
-        return [{ pos: [x, y, settings.height], col: [1.15 * lightStrength, 1.1 * lightStrength, 1.0 * lightStrength] }];
+        const colour = [1.15 * lightStrength, 1.1 * lightStrength, 1.0 * lightStrength];
+        return [{ pos: [x, y, settings.height], col: colour }];
     }
 
     // Shift+click aims the key lights; Alt+click pins the (first) key light's source.
@@ -1298,6 +1580,7 @@
         const avatarRadius = frameBox.width * 0.7435 / 2;
         const x = (event.clientX - frameBox.left - frameBox.width / 2) / avatarRadius;
         const y = (event.clientY - frameBox.top - frameBox.height / 2) / avatarRadius;
+
         if (x * x + y * y > 1.2) return;
         event.preventDefault();
         settings.ornamentFadeX = Math.round(x * 100) / 100;
@@ -1306,24 +1589,28 @@
         for (const key of ["ornamentFadeX", "ornamentFadeY", "ornamentFadeFollow"]) tuneOrnament(key, settings[key]);
         syncPanel();
         for (const key of ["ornamentFadeX", "ornamentFadeY"])
-            for (const element of document.querySelectorAll(`.lit-panel [data-set="${key}"]`)) element.value = settings[key];
+            for (const element of document.querySelectorAll(`.lit-panel [data-set="${key}"]`)) {
+                element.value = settings[key];
+            }
     }, true);
 
     // --- Guides ---
-    const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
-    const guides = document.createElementNS(SVG_NAMESPACE, "svg");
     guides.setAttribute("aria-hidden", "true");
-    guides.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:11;display:none";
+    guides.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;" +
+        "pointer-events:none;z-index:11;display:none";
+
     function drawGuides() {
         guides.style.display = settings.guides ? "block" : "none";
         if (!settings.guides) return;
         const [aimX, aimY] = aimPoint();
         const far = Math.hypot(viewW(), viewH());
         let svg = "";
+
         for (const [x, y] of keySources) {
             const length = Math.hypot(aimX - x, aimY - y) || 1;
             const endX = x + (aimX - x) / length * far;
             const endY = y + (aimY - y) / length * far;
+
             svg += `<line x1="${x}" y1="${y}" x2="${endX}" y2="${endY}" stroke="#fff" stroke-width="1" opacity=".7"/>` +
                 `<circle cx="${x}" cy="${y}" r="6" fill="none" stroke="#fff" stroke-width="1.5"/>`;
         }
@@ -1333,33 +1620,20 @@
     }
 
     // --- Drawing ---
-    let texAvatar = null;
-    let texBorder;
-    let texRing;
-    let texHat = null;
-    let texHatShading = null;
-    let texTail = null;
-    let texTailShading = null;
-    let clock = null;
-    let clockAt = -1e9;
-
-    // Intro: ease from daylight to the current scene.
-    const INTRO_MS = reduceMotion ? 400 : 2600;
-    let introStart = null;
-    // Last scene shown; the next load starts from it.
-    let introFrom = null;
-    let introMs = INTRO_MS;
     try {
         const last = JSON.parse(localStorage.getItem("lit-last-scene"));
         if (last && isFinite(last.golden) && isFinite(last.night)) introFrom = last;
     } catch (error) { }
+
     function saveScene() {
         if (cameraState.stream || !revealed) return;
-        try { localStorage.setItem("lit-last-scene", JSON.stringify({ golden: weights.golden, night: weights.night })); } catch (error) { }
+        const { golden, night } = weights;
+
+        try { localStorage.setItem("lit-last-scene", JSON.stringify({ golden, night })); } catch (error) { }
         snapWanted = intro.e >= 1;                 // and the graded background, on the next frame
     }
+
     // Save a background snapshot for router.js; none for plain day.
-    let snapWanted = false;
     function snapshotScene(shouldSave) {
         snapWanted = false;
         try {
@@ -1367,67 +1641,79 @@
                 localStorage.removeItem("lit-last-bg");
                 return;
             }
+
             // Up to 1600 px; WebP, else JPEG.
             const snapshotCanvas = document.createElement("canvas");
+            const context = snapshotCanvas.getContext("2d");
+
             snapshotCanvas.width = Math.min(backgroundCanvas.width, 1600);
             snapshotCanvas.height = Math.round(snapshotCanvas.width * backgroundCanvas.height / backgroundCanvas.width);
-            const context = snapshotCanvas.getContext("2d");
             context.imageSmoothingQuality = "high";
             context.drawImage(backgroundCanvas, 0, 0, snapshotCanvas.width, snapshotCanvas.height);
             let url = snapshotCanvas.toDataURL("image/webp", 0.82);
+
             if (!url.startsWith("data:image/webp")) url = snapshotCanvas.toDataURL("image/jpeg", 0.85);
             localStorage.setItem("lit-last-bg", url);
+
             // Eight colour bands, used as an instant placeholder.
             const toneCanvas = document.createElement("canvas");
+            const toneContext = toneCanvas.getContext("2d");
+
             toneCanvas.width = 1;
             toneCanvas.height = 8;
-            const toneContext = toneCanvas.getContext("2d");
             toneContext.drawImage(snapshotCanvas, 0, 0, 1, 8);
             const tonePixels = toneContext.getImageData(0, 0, 1, 8).data;
             const bands = [];
-            for (let i = 0; i < 8; i++) bands.push(`rgb(${tonePixels[i * 4]},${tonePixels[i * 4 + 1]},${tonePixels[i * 4 + 2]})`);
+
+            for (let i = 0; i < 8; i++) bands.push(`rgb(${tonePixels.slice(i * 4, i * 4 + 3).join(",")})`);
             localStorage.setItem("lit-last-bg-tone", bands.join(","));
         } catch (error) { }
     }
+
     addEventListener("pagehide", saveScene);
     setInterval(saveScene, 5000);
-    const intro = { e: 0, glide: 0 };           // eased progress: lighting, key-light glide
-    const easeInOutCubic = progress => progress < 0.5 ? 4 * progress * progress * progress : 1 - Math.pow(-2 * progress + 2, 3) / 2;
-    const easeOutCubic = progress => 1 - Math.pow(1 - progress, 3);
+
     function updateIntro(time) {
         if (introStart === null) introStart = time;
         if (introFrom && time === introStart) {
             const sceneWeights = weightsAt(sceneHour());
-            const far = Math.max(Math.abs(sceneWeights.golden - introFrom.golden), Math.abs(sceneWeights.night - introFrom.night));
+            const distance = name => Math.abs(sceneWeights[name] - introFrom[name]);
+            const far = Math.max(distance("golden"), distance("night"));
+
             introMs = Math.min(INTRO_MS, 300 + far * INTRO_MS);
         }
+
         const progress = Math.min(1, (time - introStart) / introMs);
+
         intro.e = easeInOutCubic(progress);
         intro.glide = reduceMotion || introFrom ? 1 : easeOutCubic(Math.min(1, progress * 1.25));
     }
+
     // Applied to the lights for this frame: dimmed by the intro, key lights gliding in.
     function introLights(lightList) {
         if (intro.glide >= 1) return lightList;
         const [aimX, aimY] = aimPoint();
         return lightList.map(light => {
             const easedLight = { ...light };
+
             if (light.dir) {                              // key light: from high above the card
                 const from = [aimX, aimY - viewH() * 0.7, light.pos[2] * 1.5];
+
                 easedLight.pos = light.pos.map((value, i) => from[i] + (value - from[i]) * intro.glide);
                 const direction = [aimX - easedLight.pos[0], aimY - easedLight.pos[1], -easedLight.pos[2]];
                 const length = Math.hypot(...direction);
+
                 easedLight.dir = direction.map(component => component / length);
             }
             return easedLight;
         });
     }
-    const twoDigits = number => String(Math.floor(number)).padStart(2, "0");
-    const formatHour = hour => `${twoDigits(hour)}:${twoDigits((hour % 1) * 60)}`;
 
     function setMaterial(which) {
         const materials = settings[which];
         const band = material(materials.stone);
         const runes = material(materials.metal);
+
         gl.uniform3fv(uniforms.uStoneDark, band.dark);
         gl.uniform3fv(uniforms.uStoneLight, band.light);
         gl.uniform3fv(uniforms.uStoneSpec, band.spec);
@@ -1440,37 +1726,36 @@
         gl.uniform1f(uniforms.uRuneMet, runes.metal);
     }
 
-    // Rects as laid out, without the tilt (the canvas gets the same tilt as the card).
-    const layout = new Map();
     function measure() {
         const cardTransform = card && card.style.transform;
+
         if (cardTransform) card.style.transform = "none";
         for (const element of [card, ring]) if (element) layout.set(element, element.getBoundingClientRect());
         if (cardTransform) card.style.transform = cardTransform;
     }
+
     function rectOf(element, pixelRatio) {
         const elementBox = layout.get(element) || element.getBoundingClientRect();
         return [elementBox.left, elementBox.top, elementBox.width, elementBox.height].map(size => size * pixelRatio);
     }
 
     // --- WASD tilt (debugging, R resets) ---
-    const tilt = { yaw: 0, pitch: 0 };
-    const held = new Set();
-    const siteBg = video && video.closest(".--site-bg");
     addEventListener("keydown", event => {
         if (event.ctrlKey || event.metaKey || event.altKey) return;
         if (/^(input|select|textarea)$/i.test(event.target.tagName) || event.target.isContentEditable) return;
         const pressedKey = event.key.toLowerCase();
+
         if (settings.tilt && "wasd".includes(pressedKey) && pressedKey.length === 1) held.add(pressedKey);
         if (pressedKey === "r") tilt.yaw = tilt.pitch = 0;
     });
     addEventListener("keyup", event => held.delete(event.key.toLowerCase()));
     addEventListener("blur", () => held.clear());
-    let lastTime = 0;
+
     function applyTilt(time) {
         const deltaSeconds = Math.min(0.25, Math.max(0, (time - lastTime) / 1000));
-        lastTime = time;
         const rate = 30;                          // degrees per second
+
+        lastTime = time;
         if (held.has("a")) tilt.yaw -= rate * deltaSeconds;
         if (held.has("d")) tilt.yaw += rate * deltaSeconds;
         if (held.has("w")) tilt.pitch += rate * deltaSeconds;
@@ -1483,29 +1768,38 @@
         tilt.pitch = Math.max(-30, Math.min(30, tilt.pitch));
         const isTilted = tilt.yaw || tilt.pitch;
         const transform = isTilted ? `perspective(1400px) rotateX(${tilt.pitch}deg) rotateY(${tilt.yaw}deg)` : "";
+
         if (card) card.style.transform = transform;
         measure();
         const cardBox = card && layout.get(card);
-        canvas.style.transformOrigin = cardBox ? `${cardBox.left + cardBox.width / 2}px ${cardBox.top + cardBox.height / 2}px` : "50% 50%";
+
+        canvas.style.transformOrigin = cardBox
+            ? `${cardBox.left + cardBox.width / 2}px ${cardBox.top + cardBox.height / 2}px`
+            : "50% 50%";
         canvas.style.transform = transform;
         if (siteBg) {           // shift the background the other way, zoomed just enough to hide its edges
             const shiftX = -tilt.yaw * 5;
             const shiftY = tilt.pitch * 5;
             const zoom = 1 + 2 * Math.max(Math.abs(shiftX) / viewW(), Math.abs(shiftY) / viewH()) + 0.01;
+
             siteBg.style.transformOrigin = "50% 50%";
             siteBg.style.transform = isTilted ? `translate(${shiftX}px, ${shiftY}px) scale(${zoom.toFixed(4)})` : "";
         }
+
         // the viewer, seen from the card: the inverse of the card's rotation applied to (0, 0, 1)
         const tiltYaw = tilt.yaw + (settings.motion && motion.active ? motion.x * 12 : 0);
         const tiltPitch = tilt.pitch - (settings.motion && motion.active ? motion.y * 12 : 0);
         const yawRadians = tiltYaw * Math.PI / 180;
         const pitchRadians = tiltPitch * Math.PI / 180;
+
         const viewVector = [
             -Math.sin(yawRadians),
             Math.sin(pitchRadians) * Math.cos(yawRadians),
             Math.cos(pitchRadians) * Math.cos(yawRadians),
         ];
+
         const length = Math.hypot(...viewVector);
+
         gl.uniform3f(uniforms.uView, viewVector[0] / length, viewVector[1] / length, viewVector[2] / length);
     }
 
@@ -1519,6 +1813,7 @@
             const hour = shownHour ?? sceneHour();
             const wholeHours = Math.floor(hour);
             const minutes = Math.floor((hour - wholeHours) * 60);
+
             clock.textContent = `${String(wholeHours).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}` +
                 ` · golden ${weights.golden.toFixed(2)} · night ${weights.night.toFixed(2)}` +
                 (settings.tilt ? ` · tilt ${tilt.yaw.toFixed(0)}°, ${tilt.pitch.toFixed(0)}°` : "") +
@@ -1531,10 +1826,12 @@
                 `
 Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.where}`;
         }
+
         // Up to 3x, so phones and zoom stay sharp.
         const pixelRatio = Math.min(devicePixelRatio || 1, 3);
         const width = Math.round(viewW() * pixelRatio);
         const height = Math.round(viewH() * pixelRatio);
+
         if (canvas.style.width !== viewW() + "px" || canvas.style.height !== viewH() + "px") {
             canvas.style.width = viewW() + "px";       // exactly the page's window (see viewW)
             canvas.style.height = viewH() + "px";
@@ -1550,13 +1847,17 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
         gl.uniform1f(uniforms.uDpr, pixelRatio);
         gl.uniform1f(uniforms.uBump, settings.bump);
         gl.uniform1f(uniforms.uSparkle, settings.sparkle * (introFrom ? 1 : intro.e * intro.e));
+
         // normal: ~2.5 px points, 1 in 6, fairly exact; extreme: bigger, 1 in 2, easy to trigger
         gl.uniform4fv(uniforms.uGlint, settings.extreme ? [4.5, 0.5, 40, 30] : [2.5, 0.84, 160, 6]);
         gl.uniform1f(uniforms.uGoldEdges, settings.goldEdges ? 1 : 0);
         gl.uniform1f(uniforms.uTime, time);
         const extraLight = cursorLight(time) || motionLight(time);
+
         drawBallDot();
-        const lightList = introLights(lights(time).slice(0, MAX_LIGHTS - (extraLight ? 1 : 0))).concat(extraLight ? [extraLight] : []);
+        const extraLights = extraLight ? [extraLight] : [];
+        const lightList = introLights(lights(time).slice(0, MAX_LIGHTS - extraLights.length)).concat(extraLights);
+
         gl.uniform3fv(uniforms.uAmbient, scene.ambient.map(value => value * settings.fill));
         gl.uniform3fv(uniforms.uEnv, scene.env);
         gl.uniform1i(uniforms.uLightCount, lightList.length);
@@ -1567,6 +1868,7 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
         drawGuides();
 
         const borderWidth = card ? parseFloat(getComputedStyle(card).borderTopWidth) * pixelRatio : 0;
+
         if (card && texBorder) {
             gl.bindTexture(gl.TEXTURE_2D, texBorder);
             setMaterial("border");
@@ -1577,12 +1879,19 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
             gl.uniform1f(uniforms.uTileRatio, BORDER.tile / BORDER.slice);
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         }
+
         // Clip to the card's border: contents scroll behind it on phones.
         let scissor = null;
+
         if (card) {
             const [cardX, cardY, cardWidth, cardHeight] = rectOf(card, pixelRatio);
-            scissor = [Math.round(cardX + borderWidth), Math.round(height - (cardY + cardHeight - borderWidth)),
-            Math.max(0, Math.round(cardWidth - 2 * borderWidth)), Math.max(0, Math.round(cardHeight - 2 * borderWidth))];
+
+            scissor = [
+                Math.round(cardX + borderWidth),
+                Math.round(height - (cardY + cardHeight - borderWidth)),
+                Math.max(0, Math.round(cardWidth - 2 * borderWidth)),
+                Math.max(0, Math.round(cardHeight - 2 * borderWidth)),
+            ];
             gl.uniform1f(uniforms.uBW, borderWidth);                 // decals: stone grain at the border's scale
         }
         if (ring && texRing && !settings.ringEdge) {
@@ -1610,13 +1919,12 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
     }
 
     // --- Gold decals: buttons, title and subtitle ---
-    // Each is a mask on a 2D canvas, remade when its size changes.
-    // Text uses the browser's own layout, so it lines up exactly.
-    const decals = [];
     for (const linkElement of document.querySelectorAll(".--buttons-component>.--li>.---a"))
         decals.push({ el: linkElement, kind: "button", set: "goldButtons" });
-    for (const [selector, kind, set] of [[".--instance-text01", "outline", "goldTitle"],
-    [".--instance-text03", "fill", "goldSubtitle"]]) {
+    for (const [selector, kind, set] of [
+        [".--instance-text01", "outline", "goldTitle"],
+        [".--instance-text03", "fill", "goldSubtitle"],
+    ]) {
         const element = document.querySelector(selector);
         if (element) decals.push({ el: element, kind, set, glow: kind === "fill" ? 0.7 : 0 });
     }
@@ -1624,32 +1932,37 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
         const element = document.querySelector('.component-wrapper[data-type="image"]');
         if (element && element.querySelector(".avatar")) decals.push({ el: element, kind: "header", set: "ringEdge" });
     }
-    const fontOf = computedStyle => `${computedStyle.fontStyle} ${computedStyle.fontWeight} ${computedStyle.fontSize} ${computedStyle.fontFamily}`;
-    const measureCtx = document.createElement("canvas").getContext("2d");
+
     function glyphs(element) {               // [{ch, font, x, y (baseline)}], relative to el's box
         const elementBox = element.getBoundingClientRect();
         const glyphList = [];
         const range = document.createRange();
         const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+
         for (let node; (node = walker.nextNode());) {
             const computedStyle = getComputedStyle(node.parentElement);
             const text = node.textContent;
             const font = fontOf(computedStyle);
+
             measureCtx.font = font;
             for (let i = 0; i < text.length;) {
                 const length = text.codePointAt(i) > 0xffff ? 2 : 1;
                 const character = text.slice(i, i + length);
+
                 if (character.trim()) {
                     range.setStart(node, i);
                     range.setEnd(node, i + length);
                     const glyphBox = range.getClientRects()[0];
+
                     if (glyphBox && glyphBox.width) {
                         const metrics = measureCtx.measureText(character);
                         const ascent = metrics.fontBoundingBoxAscent ?? metrics.actualBoundingBoxAscent;
                         const desc = metrics.fontBoundingBoxDescent ?? metrics.actualBoundingBoxDescent;
+
                         glyphList.push({
                             ch: character, font, color: computedStyle.color,
-                            x: glyphBox.left - elementBox.left, y: glyphBox.top - elementBox.top + (glyphBox.height - (ascent + desc)) / 2 + ascent
+                            x: glyphBox.left - elementBox.left,
+                            y: glyphBox.top - elementBox.top + (glyphBox.height - (ascent + desc)) / 2 + ascent,
                         });
                     }
                 }
@@ -1658,27 +1971,33 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
         }
         return glyphList;
     }
+
     function buildDecal(decal, pixelRatio) {
         const width = decal.el.offsetWidth;
         const height = decal.el.offsetHeight;
+
         // CSS px around the element (the avatar hangs half below the header's box)
         const pad = decal.kind === "outline" ? 8 : decal.kind === "header"
             ? Math.ceil(decal.el.querySelector(".avatar").offsetHeight * 0.6) + 4 : 3;
+
         // 2x or more, so small text stays sharp on 1x screens.
         const supersample = Math.max(2, pixelRatio);
         const canvasWidth = Math.ceil((width + 2 * pad) * supersample);
         const canvasHeight = Math.ceil((height + 2 * pad) * supersample);
+
         if (canvasWidth < 2 || canvasHeight < 2) return;
         const crisp = document.createElement("canvas");
+        const crispContext = crisp.getContext("2d", { willReadFrequently: true });
+        let soft = 1;                                                 // bevel blur, CSS px
+
         crisp.width = canvasWidth;
         crisp.height = canvasHeight;
-        const crispContext = crisp.getContext("2d", { willReadFrequently: true });
         crispContext.scale(supersample, supersample);
         crispContext.translate(pad, pad);
         crispContext.fillStyle = crispContext.strokeStyle = "#fff";
         crispContext.lineJoin = "miter";
         crispContext.miterLimit = 3;
-        let soft = 1;                                                 // bevel blur, CSS px
+
         if (decal.kind === "header") {
             const elementBox = decal.el.getBoundingClientRect();
             const banner = decal.el.querySelector(".--frame") || decal.el;
@@ -1688,7 +2007,8 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
             const y = bannerBox.bottom - elementBox.top - lineWidth / 2;           // just inside the header's foot
             const centreX = avatarBox.left - elementBox.left + avatarBox.width / 2;
             const centreY = avatarBox.top - elementBox.top + avatarBox.height / 2;
-            const ringRadius = avatarBox.width / 2 + lineWidth / 2;                            // hugging the avatar's edge
+            const ringRadius = avatarBox.width / 2 + lineWidth / 2;                // hugging the avatar's edge
+
             crispContext.lineWidth = lineWidth;
             crispContext.beginPath();
             crispContext.moveTo(0, y);
@@ -1704,24 +2024,31 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
             crispContext.stroke();
             soft = 0.35;
         } else if (decal.kind === "button") {
-            const cornerRadius = Math.min(height / 2, parseFloat(getComputedStyle(decal.el).borderTopLeftRadius) || height / 2);
+            const cssRadius = parseFloat(getComputedStyle(decal.el).borderTopLeftRadius) || height / 2;
+            const cornerRadius = Math.min(height / 2, cssRadius);
             const inset = 1.4;
+
             crispContext.lineWidth = 1.6;
             crispContext.beginPath();
-            crispContext.roundRect(inset, inset, width - 2 * inset, height - 2 * inset, Math.max(0, cornerRadius - inset));
+            crispContext.roundRect(
+                inset, inset, width - 2 * inset, height - 2 * inset, Math.max(0, cornerRadius - inset));
             crispContext.stroke();
             soft = 0.35;
         } else {
             // measured with the page's own text colours showing (they are hidden while lit)
             const html = document.documentElement;
             const hidden = html.classList.contains("lit-gold-title");
+
             html.classList.remove("lit-gold-title");
             const glyphList = glyphs(decal.el);
+
             html.classList.toggle("lit-gold-title", hidden);
             if (!glyphList.length) return;
             const size = parseFloat(getComputedStyle(decal.el).fontSize);
+
             if (decal.kind === "outline") {           // outline: a wide stroke minus the glyphs
                 const lineWidth = Math.max(1.4, size * 0.038);
+
                 crispContext.lineWidth = 2 * lineWidth;
                 for (const glyph of glyphList) {
                     crispContext.font = glyph.font;
@@ -1734,6 +2061,7 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
                 }
                 crispContext.globalCompositeOperation = "source-over";
                 soft = lineWidth * 0.18;
+
                 // the glyphs, in their own colours, on a canvas laid over the heading's text
                 if (!decal.text) {
                     decal.text = document.createElement("canvas");
@@ -1742,11 +2070,18 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
                     if (getComputedStyle(decal.el).position === "static") decal.el.style.position = "relative";
                     decal.el.append(decal.text);
                 }
+
                 const textCanvas = decal.text;
                 const textContext = textCanvas.getContext("2d");
+
                 textCanvas.width = Math.ceil((width + 2 * pad) * pixelRatio);
                 textCanvas.height = Math.ceil((height + 2 * pad) * pixelRatio);
-                Object.assign(textCanvas.style, { left: -pad + "px", top: -pad + "px", width: width + 2 * pad + "px", height: height + 2 * pad + "px" });
+                Object.assign(textCanvas.style, {
+                    left: -pad + "px",
+                    top: -pad + "px",
+                    width: width + 2 * pad + "px",
+                    height: height + 2 * pad + "px",
+                });
                 textContext.scale(pixelRatio, pixelRatio);
                 textContext.translate(pad, pad);
                 for (const glyph of glyphList) {
@@ -1762,16 +2097,19 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
                 soft = Math.max(0.4, size * 0.025);
             }
         }
+
         // R = the coverage blurred (a rounded bevel for the lighting), A = the coverage
         const blurred = document.createElement("canvas");
+        const blurredContext = blurred.getContext("2d", { willReadFrequently: true });
+
         blurred.width = canvasWidth;
         blurred.height = canvasHeight;
-        const blurredContext = blurred.getContext("2d", { willReadFrequently: true });
         blurredContext.filter = `blur(${(soft * supersample).toFixed(2)}px)`;
         blurredContext.drawImage(crisp, 0, 0);
         const maskImage = crispContext.getImageData(0, 0, canvasWidth, canvasHeight);
         const blurredPixels = blurredContext.getImageData(0, 0, canvasWidth, canvasHeight).data;
         const maskPixels = maskImage.data;
+
         for (let i = 0; i < maskPixels.length; i += 4) {
             maskPixels[i] = Math.min(255, blurredPixels[i + 3] * 2.2);
             maskPixels[i + 1] = 0;
@@ -1787,14 +2125,17 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
         decal.w = width;
         decal.h = height;
     }
+
     function drawDecals(pixelRatio, scissor) {
-        document.documentElement.classList.toggle("lit-gold-subtitle", settings.goldSubtitle);
-        document.documentElement.classList.toggle("lit-gold-title", settings.goldTitle);
         const fontsReady = !document.fonts || document.fonts.status === "loaded";
         let any = false;
+
+        document.documentElement.classList.toggle("lit-gold-subtitle", settings.goldSubtitle);
+        document.documentElement.classList.toggle("lit-gold-title", settings.goldTitle);
         for (const decal of decals) {
             if (!settings[decal.set] || !fontsReady) continue;
             const key = `${decal.el.offsetWidth}x${decal.el.offsetHeight}@${pixelRatio}`;
+
             if (decal.key !== key) {
                 decal.key = key;
                 buildDecal(decal, pixelRatio);
@@ -1809,14 +2150,24 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
                     gl.scissor(...scissor);
                 }
             }
+
             // laid-out size scaled to where it is now (the buttons shrink a little on hover)
             const elementBox = decal.el.getBoundingClientRect();
             const scaleX = elementBox.width / decal.w;
             const scaleY = elementBox.height / decal.h;
+            const padX = decal.pad * scaleX;
+            const padY = decal.pad * scaleY;
+
+            const rect = [
+                elementBox.left - padX,
+                elementBox.top - padY,
+                elementBox.width + 2 * padX,
+                elementBox.height + 2 * padY,
+            ];
+
             gl.bindTexture(gl.TEXTURE_2D, decal.tex);
             gl.uniform1f(uniforms.uDecal, 1 + (decal.glow || 0));
-            gl.uniform4f(uniforms.uRect, (elementBox.left - decal.pad * scaleX) * pixelRatio, (elementBox.top - decal.pad * scaleY) * pixelRatio,
-                (elementBox.width + 2 * decal.pad * scaleX) * pixelRatio, (elementBox.height + 2 * decal.pad * scaleY) * pixelRatio);
+            gl.uniform4fv(uniforms.uRect, rect.map(size => size * pixelRatio));
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         }
         if (any) {
@@ -1829,14 +2180,19 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
     function drawOrnament(pixelRatio, scissor) {
         const style = settings.ornament === "portrait" && !texAvatar ? 0   // the hat until it loads
             : ORNAMENTS.indexOf(settings.ornament);
+
         document.documentElement.classList.toggle("lit-ornament", style > 0);
         if (style <= 0 || !ring) return false;
         const frameBox = ring.getBoundingClientRect();
         const centreX = (frameBox.left + frameBox.width / 2) * pixelRatio;
         const centreY = (frameBox.top + frameBox.height / 2) * pixelRatio;
-        const radius = frameBox.width * 0.7435 / 2 * pixelRatio;                  // the avatar's circle (as js/seasons.js)
+
+        // the avatar's circle (as js/seasons.js)
+        const radius = frameBox.width * 0.7435 / 2 * pixelRatio;
+
         // The portrait moves with the easter egg shake; the ball stays put.
         const shake = window.avatarShake || { x: 0, y: 0 };
+
         gl.uniform2f(uniforms.uOrnShake, shake.x * pixelRatio / radius, shake.y * pixelRatio / radius);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, texAvatar);
@@ -1851,7 +2207,9 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
         gl.uniform2f(uniforms.uOrnFadeAt, settings.ornamentFadeX, settings.ornamentFadeY);
         gl.uniform1i(uniforms.uOrnFollow, settings.ornamentFadeFollow ? 1 : 0);
         gl.uniform1f(uniforms.uOrnHang, settings.ornamentHang * Math.PI / 180);
-        gl.uniform4f(uniforms.uRect, centreX - radius * 1.4, centreY - radius * 1.4, radius * 2.8, radius * 2.45);   // room for the hanger
+
+        // room for the hanger
+        gl.uniform4f(uniforms.uRect, centreX - radius * 1.4, centreY - radius * 1.4, radius * 2.8, radius * 2.45);
         if (scissor) {
             gl.enable(gl.SCISSOR_TEST);
             gl.scissor(...scissor);
@@ -1865,19 +2223,12 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
     function drawHat(pixelRatio, scissor) {
         const image = document.querySelector(".santa-hat");
         const isOn = !!(image && texHat && image.style.display !== "none");
+
         document.documentElement.classList.toggle("lit-hat", isOn);
         if (!isOn) return;
         const imageBox = image.getBoundingClientRect();
         const hatBox = [imageBox.left, imageBox.top, imageBox.width, imageBox.height].map(size => size * pixelRatio);
-        gl.uniform1i(uniforms.uTex, 0);
-        gl.uniform1i(uniforms.uTex2, 1);
-        gl.uniform1i(uniforms.uMode, 3);
-        gl.uniform4fv(uniforms.uImg, hatBox);
-        gl.uniform1f(uniforms.uHatLight, settings.hatLight);
-        if (scissor) {
-            gl.enable(gl.SCISSOR_TEST);
-            gl.scissor(...scissor);
-        }
+
         const layer = (color, shading, rect, bend) => {
             gl.activeTexture(gl.TEXTURE1);
             gl.bindTexture(gl.TEXTURE_2D, shading);
@@ -1887,13 +2238,27 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
             gl.uniform4fv(uniforms.uBend, bend);
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         };
+
+        gl.uniform1i(uniforms.uTex, 0);
+        gl.uniform1i(uniforms.uTex2, 1);
+        gl.uniform1i(uniforms.uMode, 3);
+        gl.uniform4fv(uniforms.uImg, hatBox);
+        gl.uniform1f(uniforms.uHatLight, settings.hatLight);
+        if (scissor) {
+            gl.enable(gl.SCISSOR_TEST);
+            gl.scissor(...scissor);
+        }
+
         layer(texHat, texHatShading, hatBox, [0, 0, 0, 0]);
         if (texTail) {
             // drawn on a bigger quad, so the swinging tail isn't cut off at the image's edges
             const margin = hatBox[2] * 0.3;
-            layer(texTail, texTailShading, [hatBox[0] - margin, hatBox[1] - margin, hatBox[2] + 2 * margin, hatBox[3] + 2 * margin],
-                [HAT_TAIL.x * hatBox[2], HAT_TAIL.y * hatBox[3], (HAT_TAIL.rest + tailSwing()) * Math.PI / 180,
-                HAT_TAIL.reach * hatBox[2]]);
+            const [hatX, hatY, hatWidth, hatHeight] = hatBox;
+            const tailBox = [hatX - margin, hatY - margin, hatWidth + 2 * margin, hatHeight + 2 * margin];
+            const tailAngle = (HAT_TAIL.rest + tailSwing()) * Math.PI / 180;
+            const bend = [HAT_TAIL.x * hatWidth, HAT_TAIL.y * hatHeight, tailAngle, HAT_TAIL.reach * hatWidth];
+
+            layer(texTail, texTailShading, tailBox, bend);
         }
         gl.disable(gl.SCISSOR_TEST);
     }
@@ -1905,39 +2270,47 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
         const loopPosition = (now % loopSeconds) / loopSeconds;
         const swingDegrees = 9;
         const isBetween = (start, end) => loopPosition >= start && loopPosition < end;
-        const arc = (start, end, height) => isBetween(start, end) ? height * Math.sin(Math.PI * (loopPosition - start) / (end - start)) : 0;
+
+        const arc = (start, end, height) =>
+            isBetween(start, end) ? height * Math.sin(Math.PI * (loopPosition - start) / (end - start)) : 0;
         return arc(0, 0.55, swingDegrees) + arc(0.55, 0.75, swingDegrees * 0.3) + arc(0.75, 0.87, swingDegrees * 0.08);
     }
 
     // Phone tilt shifts the banner a little.
-    const banner = document.querySelector(".--instance-image01 .--frame>img");
     function parallax() {
         if (!banner) return;
         const isOn = settings.parallax && settings.motion && motion.active;
-        const transform = isOn ? `translate(${(-motion.x * 9).toFixed(2)}px, ${(-motion.y * 5).toFixed(2)}px) scale(1.09)` : "";
+        const shift = `${(-motion.x * 9).toFixed(2)}px, ${(-motion.y * 5).toFixed(2)}px`;
+        const transform = isOn ? `translate(${shift}) scale(1.09)` : "";
+
         if (banner.style.transform !== transform) banner.style.transform = transform;
     }
 
-
     // --- Control panel ---
-    const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/.test(location.hostname) || location.protocol === "file:";
     function panel() {
         if (window.seasons) {
             settings.leaves = window.seasons.state.leaves;
             settings.snow = window.seasons.state.snow;
             settings.hat = window.seasons.state.hat;
         }
+
         const panelElement = document.createElement("div");
-        panelElement.className = "lit-panel";
         const LABELS = { blackslate: "Black slate", red: "Red paint" };
         const prettyLabel = option => LABELS[option] || option[0].toUpperCase() + option.slice(1);
+
+        const optionTag = (option, isSelected) =>
+            `<option value="${option}"${isSelected ? " selected" : ""}>${prettyLabel(option)}</option>`;
+
         const select = (label, value, options, setting) => {
             const id = "lit-" + label.replace(/\W+/g, "-").toLowerCase();
             return `<label for="${id}">${label}</label><select id="${id}" data-set="${setting}">` +
-                options.map(option => `<option value="${option}"${option === value ? " selected" : ""}>${prettyLabel(option)}</option>`).join("") + "</select>";
+                options.map(option => optionTag(option, option === value)).join("") + "</select>";
         };
+
         const toggle = (label, set) =>
-            `<label class="lit-toggle"><input id="lit-${set}" type="checkbox" data-set="${set}"${settings[set] ? " checked" : ""}> ${label}</label>`;
+            `<label class="lit-toggle"><input id="lit-${set}" type="checkbox" data-set="${set}"` +
+            `${settings[set] ? " checked" : ""}> ${label}</label>`;
+
         // label | number box | slider; the box and the slider stay in step
         const range = (label, setting, min, max, step) => {
             const id = "lit-" + setting;
@@ -1945,13 +2318,19 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
             return `<label for="${id}">${label}</label><input type="number" ${attrs} aria-label="${label}">` +
                 `<input id="${id}" type="range" ${attrs}>`;
         };
-        // sections, each folding away; which are open is remembered (this browser only)
-        let open = { lighting: true };
-        try { open = JSON.parse(localStorage.getItem("lit-panel-open")) || open; } catch (error) { }
+
         const section = (key, title, body) =>
             `<details class="lit-sec" data-sec="${key}"${open[key] ? " open" : ""}><summary>${title}</summary>` +
             `<div class="lit-grid">${body}</div></details>`;
+
+        const staticUrl = window.route ? window.route.staticUrl : "static/";
         const toggles = (...items) => `<div class="lit-toggles">${items.join("")}</div>`;
+
+        // sections, each folding away; which are open is remembered (this browser only)
+        let open = { lighting: true };
+
+        panelElement.className = "lit-panel";
+        try { open = JSON.parse(localStorage.getItem("lit-panel-open")) || open; } catch (error) { }
         panelElement.innerHTML =
             `<div class="lit-head"><strong>Live lighting</strong>` +
             `<button type="button" class="lit-close" data-close aria-label="Close the panel">×</button></div>` +
@@ -1982,11 +2361,14 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
                     toggle("Gold buttons", "goldButtons"), toggle("Gold title", "goldTitle"),
                     toggle("Gold subtitle", "goldSubtitle"), toggle("Profile: gold edge only", "ringEdge"))) +
             section("seasonal", "Seasonal",
-                (window.seasons ? toggles(toggle("Leaves", "leaves"), toggle("Snow", "snow"), toggle("Santa hat", "hat")) : "") +
+                (window.seasons
+                    ? toggles(toggle("Leaves", "leaves"), toggle("Snow", "snow"), toggle("Santa hat", "hat"))
+                    : "") +
                 range("Hat light", "hatLight", 0, 2.5, 0.05) +
                 select("Ornament", settings.ornament, ORNAMENTS, "ornament") +
                 // the per-style tuning tool: only when running locally (the values go into the code)
-                (LOCAL ? `<div class="lit-buttons lit-orn-tools"><button type="button" data-orn="-1">◀ Prev style</button>` +
+                (LOCAL ? `<div class="lit-buttons lit-orn-tools">` +
+                    `<button type="button" data-orn="-1">◀ Prev style</button>` +
                     `<button type="button" data-orn="1">Next style ▶</button>` +
                     `<button type="button" data-orn-copy>Copy defaults</button>` +
                     `<button type="button" data-orn-reset>Reset style</button>` +
@@ -1994,7 +2376,8 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
                 select("Ornament colour", settings.ornamentColor, Object.keys(ORNAMENT_COLORS), "ornamentColor") +
                 range("Ornament opacity", "ornamentOpacity", 0, 1.2, 0.02) +
                 range("Hanger tilt°", "ornamentHang", -90, 90, 1) +
-                `<small>Fade: portrait, the ball's colour over the picture; others, the ball over the real picture</small>` +
+                `<small>Fade: portrait, the ball's colour over the picture; ` +
+                `others, the ball over the real picture</small>` +
                 range("Blend", "ornamentBlend", 0, 1, 0.02) +
                 range("Fade centre x", "ornamentFadeX", -1, 1, 0.01) +
                 range("Fade centre y", "ornamentFadeY", -1, 1, 0.01) +
@@ -2013,26 +2396,33 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
                 range("Camera blur", "cameraBlur", 0, 40, 1) +
                 select("Camera facing", settings.cameraFacing, ["back", "front"], "cameraFacing")) +
             `<small>L or 6 quick taps: show/hide</small>` +
-            `<div class="lit-buttons"><a href="${window.route ? window.route.staticUrl : "static/"}">Static version</a></div>`;
+            `<div class="lit-buttons"><a href="${staticUrl}">Static version</a></div>`;
         panelElement.addEventListener("toggle", event => {
             const sectionName = event.target.dataset && event.target.dataset.sec;
+
             if (!sectionName) return;
             open[sectionName] = event.target.open;
             try { localStorage.setItem("lit-panel-open", JSON.stringify(open)); } catch (error) { }
         }, true);
         panelElement.addEventListener("input", event => {
             const key = event.target.dataset.set;
+
             if (!key) return;
             let value;
+
             if (event.target.type === "range" || event.target.type === "number") {
                 value = parseFloat(event.target.value);
                 if (isNaN(value)) return;                      // half-typed number
                 value = Math.min(parseFloat(event.target.max), Math.max(parseFloat(event.target.min), value));
-                for (const other of panelElement.querySelectorAll(`[data-set="${key}"]`)) if (other !== event.target) other.value = value;
+                for (const other of panelElement.querySelectorAll(`[data-set="${key}"]`)) {
+                    if (other !== event.target) other.value = value;
+                }
             } else {
                 value = event.target.type === "checkbox" ? event.target.checked : event.target.value;
             }
+
             const [group, field] = key.split(".");
+
             if (field) settings[group][field] = value; else settings[group] = value;
             if (key === "camera") setCamera(value);
             if (key === "ornament") {
@@ -2050,21 +2440,27 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
         syncPanel = () => panelElement
             .querySelectorAll("input[type=checkbox][data-set]")
             .forEach(element => { element.checked = !!settings[element.dataset.set]; });
+
         // every control from settings (after a style's settings are applied)
         function syncInputs() {
             for (const element of panelElement.querySelectorAll("[data-set]")) {
                 const [group, field] = element.dataset.set.split(".");
                 const value = field ? settings[group][field] : settings[group];
-                if (element.type === "checkbox") element.checked = !!value; else if (value !== undefined) element.value = value;
+
+                if (element.type === "checkbox") element.checked = !!value;
+                else if (value !== undefined) element.value = value;
             }
         }
+
         const ornNote = panelElement.querySelector("[data-orn-note]");
         const note = text => { if (ornNote) ornNote.textContent = text; };
+
         panelElement.addEventListener("click", event => {
             const step = event.target.closest("[data-orn]");
             if (step) {
                 const styles = ORNAMENTS.slice(1);
                 const styleIndex = styles.indexOf(settings.ornament);
+
                 settings.ornament = styles[(styleIndex + +step.dataset.orn + styles.length) % styles.length];
                 if (window.seasons && !window.seasons.state.hat) {
                     settings.hat = true;
@@ -2074,9 +2470,15 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
                 syncInputs();
                 note(`Tuning: ${settings.ornament}`);
             } else if (event.target.closest("[data-orn-copy]")) {
-                const all = Object.fromEntries(ORNAMENTS.slice(1).map(styleName => [styleName, Object.fromEntries(
-                    ORNAMENT_KEYS.map(key => [key, ornamentSettings(styleName)[key]]).filter(([key, value]) => value !== ornamentBase[key]))]));
+                const changedSettings = styleName => Object.fromEntries(ORNAMENT_KEYS
+                    .map(key => [key, ornamentSettings(styleName)[key]])
+                    .filter(([key, value]) => value !== ornamentBase[key]));
+
+                const all = Object.fromEntries(
+                    ORNAMENTS.slice(1).map(styleName => [styleName, changedSettings(styleName)]));
+
                 const text = "const ORNAMENT_DEFAULTS = " + JSON.stringify(all, null, 2) + ";";
+
                 console.log(text);
                 (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
                     .then(() => note("Copied (also in the console)."),
@@ -2097,7 +2499,9 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
         panelElement.querySelector("[data-reset]").addEventListener("click", () => {
             aim.x = aim.y = pinned.x = pinned.y = null;
         });
+
         const style = document.createElement("style");
+
         style.textContent = `
       .lit-panel[hidden] { display: none }
       .lit-panel { position: fixed; left: 10px; bottom: 10px; z-index: 20; box-sizing: border-box;
@@ -2136,10 +2540,12 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
       html.lit.lit-hat .santa-hat { visibility: hidden }   /* drawn lit */
       html.lit .avatar-frame::after, html.lit .--instance-image01>.--frame::after { display: none }   /* drawn lit */
       html.lit.lit-gold-subtitle .--instance-text03 { color: transparent }
-      html.lit.lit-gold-title .--instance-text01, html.lit.lit-gold-title .--instance-text01 * { color: transparent !important }
+      html.lit.lit-gold-title .--instance-text01,
+      html.lit.lit-gold-title .--instance-text01 * { color: transparent !important }
       html.lit:not(.lit-gold-title) .--instance-text01>canvas { display: none }
       html.lit .--site-main .--container-component.--instance-container02 { border-image: none !important }`;
         document.head.append(style);
+
         // Hidden unless the URL has the "panel" flag (/lit/#panel, ?lit&panel); L shows/hides it.
         panelElement.hidden = !(window.route ? window.route.flags.has("panel") : /[?&#]panel/.test(location.href));
         addEventListener("keydown", event => {
@@ -2147,19 +2553,25 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
             if (/^(input|select|textarea)$/i.test(event.target.tagName) || event.target.isContentEditable) return;
             panelElement.hidden = !panelElement.hidden;
         });
+
         // Phones have no L key: 6 quick taps on the page (not on a link or a control) show/hide it.
         const taps = [];
+
         addEventListener("pointerdown", event => {
             if (event.target.closest("a, button, input, select, label, .lit-panel, .avatar-frame")) return;
             const now = performance.now();
+
             taps.push(now);
             while (taps.length && now - taps[0] > 2500) taps.shift();
+
             // toggled a moment later, so this tap's click doesn't land on the panel as it appears
             if (taps.length >= 6) {
                 taps.length = 0;
                 streakEnd = now + 1200;
+
                 // Clear text selected by quick taps.
                 const unselect = () => getSelection().removeAllRanges();
+
                 unselect();
                 setTimeout(() => {
                     panelElement.hidden = !panelElement.hidden;
@@ -2168,8 +2580,10 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
                 setTimeout(unselect, 900);
             }
         }, { passive: true });
+
         // no selecting text in the middle of a tap streak (3+ quick taps) or just after it
         let streakEnd = 0;
+
         addEventListener("selectstart", event => {
             if (taps.length >= 3 || performance.now() < streakEnd) event.preventDefault();
         });
@@ -2180,15 +2594,24 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
     Promise.all([loadImage(BORDER.src), loadImage(RING.src)]).then(([borderImage, ringImage]) => {
         texBorder = newTexture(gl, borderImage);   // no mipmaps: its 9-slice repeats would show seams
         texRing = newTexture(gl, ringImage, gl.LINEAR, true);
+
         // the hat: not needed to start; drawn once both have loaded
-        Promise.all([HAT.color, HAT.shading, HAT.tailColor, HAT.tailShading].map(loadImage)).then(([colourImage, shadingImage, tailColourImage, tailShadingImage]) => {
+        const hatImages = [HAT.color, HAT.shading, HAT.tailColor, HAT.tailShading];
+
+        Promise.all(hatImages.map(loadImage)).then(([colourImage, shadingImage, tailColourImage, tailShadingImage]) => {
             texHatShading = newTexture(gl, shadingImage, gl.LINEAR, true);
             texTail = newTexture(gl, tailColourImage, gl.LINEAR, true);
             texTailShading = newTexture(gl, tailShadingImage, gl.LINEAR, true);
             texHat = newTexture(gl, colourImage, gl.LINEAR, true);
         }).catch(() => { });
+
         const avatar = document.querySelector(".avatar-frame .avatar");     // for the portrait bauble
-        if (avatar) loadImage(avatar.currentSrc || avatar.src).then(avatarImage => { texAvatar = newTexture(gl, avatarImage, gl.LINEAR, true); }).catch(() => { });
+
+        if (avatar) {
+            loadImage(avatar.currentSrc || avatar.src)
+                .then(avatarImage => { texAvatar = newTexture(gl, avatarImage, gl.LINEAR, true); })
+                .catch(() => { });
+        }
         document.body.append(canvas, guides);
         panel();
         if (window.route && window.route.flags.has("camera")) {
@@ -2197,6 +2620,7 @@ Sun ${formatHour(sunTimes.rise)}–${formatHour(sunTimes.set)} · ${sunTimes.whe
             setCamera(true);
         }   // #camera
         document.documentElement.classList.add("lit");   // hide the static ring and border
+
         // the card and the canvas are shown together by frame() once everything has loaded
         if (video) loadImage(SKY_MASK).then(initNight).catch(event => {
             bgBroken = true;
